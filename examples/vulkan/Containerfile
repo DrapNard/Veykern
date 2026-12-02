@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Build explicitly with rootless Podman. No game binaries are included.
+FROM docker.io/library/archlinux:base
+RUN pacman -Syu --noconfirm --needed vulkan-virtio vulkan-tools \
+    && pacman -Scc --noconfirm

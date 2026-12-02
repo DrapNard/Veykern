@@ -15,6 +15,9 @@ Consult `man krun` and the installed virglrenderer headers. A successful command
 alone does not demonstrate hardware acceleration: check `vulkaninfo`, renderer
 identity and actual rendering. No physical GPU is passed through by Veykern.
 
+See [the experimental Vulkan probe](VULKAN.md) for a minimal guest image and
+explicit device-enumeration test.
+
 An alternative GPU backend (crosvm/rutabaga, DRM native context) may be evaluated
 later. NVIDIA, AMD and Intel support must be tracked separately. Direct GPU ioctl
 forwarding would expand the trust base and may require guest-side changes, so it

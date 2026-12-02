@@ -69,6 +69,7 @@ on exit. `--detach` runs in the background. See `veykern help`.
 - [Security and trust model](docs/SECURITY.md)
 - [Runtime interfaces and CLI](docs/INTERFACES.md)
 - [Graphics, desktop and gaming](docs/DESKTOP.md)
+- [Experimental Vulkan validation](docs/VULKAN.md)
 - [Kernel and attestation design](docs/ATTESTATION.md)
 - [Development roadmap and acceptance gates](docs/ROADMAP.md)
 - [Testing and benchmarks](docs/TESTING.md)
