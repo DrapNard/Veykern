@@ -27,3 +27,10 @@ The maintainer reported successful local execution of both modes and a passing
 smoke test on CachyOS. See [the recorded evidence](docs/results/cachyos-alpha1.md).
 This supersedes the original absence of target-machine smoke evidence; Rust lint
 and complete test-suite results have not been supplied. It is not a security audit.
+
+## Alpha.2 authoring checks
+
+Six synthetic Vulkan parser cases passed, including a multi-device negative
+case. Shell scripts passed `bash -n`. The Vulkan guest image was not built
+and the hardware probe was not executed: Podman, KVM and Rust are unavailable
+in this environment. No runtime source changes other than the package version.

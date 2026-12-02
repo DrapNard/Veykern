@@ -42,13 +42,8 @@ fi
 printf '%s\n' "$output"
 # Check the driver identifier and hardware device type within the SAME device.
 # Reject software-only enumeration and unrelated devices.
-if ! printf '%s\n' "$output" | awk '
-    /^[[:space:]]*GPU[0-9]+:/ { venus=0; hardware=0 }
-    /driverID[[:space:]]*=[[:space:]]*DRIVER_ID_MESA_VENUS([[:space:]]|$)/ { venus=1 }
-    /deviceType[[:space:]]*=[[:space:]]*PHYSICAL_DEVICE_TYPE_(DISCRETE_GPU|INTEGRATED_GPU)([[:space:]]|$)/ { hardware=1 }
-    venus && hardware { found=1 }
-    END { exit !found }
-'; then
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if ! printf '%s\n' "$output" | awk -f "$script_dir/lib/venus-summary.awk"; then
     echo 'No Venus hardware-type Vulkan device reported; probe not passed.' >&2
     exit 1
 fi

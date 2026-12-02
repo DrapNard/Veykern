@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.2 — Vulkan validation milestone
+
+- Record maintainer-reported native and isolated smoke tests and raw timings.
+- Add an opt-in Arch Venus diagnostic image and Vulkan enumeration script.
+- Add six offline parser tests and document renderer packaging constraints.
+- Preserve the original alpha.1 source snapshot in Git.
+- No new Rust runtime feature, hardware rendering or attestation is claimed.
+
 ## 0.1.0-alpha.1 — initial development snapshot
 
 - Native and krun command planning and local rootless Podman lifecycle CLI.
