@@ -20,3 +20,10 @@ corrections may be necessary. Do not treat the presence of CI as a passing run.
 
 The `trusted` mode is reserved and deliberately unavailable. Only the native and
 krun CLI integration paths are implemented, and both require real Linux tests.
+
+## Subsequent maintainer validation
+
+The maintainer reported successful local execution of both modes and a passing
+smoke test on CachyOS. See [the recorded evidence](docs/results/cachyos-alpha1.md).
+This supersedes the original absence of target-machine smoke evidence; Rust lint
+and complete test-suite results have not been supplied. It is not a security audit.

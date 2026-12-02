@@ -76,6 +76,7 @@ on exit. `--detach` runs in the background. See `veykern help`.
 - [Arch installation](docs/INSTALL.md)
 - [Contribution guide](CONTRIBUTING.md)
 - [Delivery validation](VALIDATION.md)
+- [CachyOS alpha.1 results](docs/results/cachyos-alpha1.md)
 
 ## License
 

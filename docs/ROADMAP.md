@@ -5,8 +5,8 @@ The following phases are capability gates, not release dates or promises.
 | Phase | Deliverable | Acceptance gate | Status |
 |---|---|---|---|
 | A | CLI and backend contracts | Unit tests, lint, deterministic plans | Source implemented; execution pending |
-| B | Native and microVM workloads | Local rootless smoke tests, distinct guest boot | Pending target hardware |
-| C | Host asset exports and limits | Read-only and network-negative tests, resource measurements | CLI implemented; enforcement pending |
+| B | Native and microVM workloads | Local rootless smoke tests, distinct guest boot | Maintainer smoke test passed |
+| C | Host asset exports and limits | Read-only and network-negative tests, resource measurements | Selected read-only export passed; other enforcement pending |
 | D | Vulkan acceleration | Render a real workload; identify GPU; compare frame times | Experimental annotation only |
 | E | Desktop services | Wayland surface, audio output, permission/revocation tests | Design only |
 | F | Steam and Proton | Approved offline test title, prefix persistence and compatibility | Design only |
