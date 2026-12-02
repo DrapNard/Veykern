@@ -1,0 +1,7 @@
+Veykern — Isolated Application Runtime
+Copyright 2026 DrapNard
+
+This distribution contains newly written Veykern orchestration code. It invokes
+independently distributed OCI tools through their command-line interfaces.
+No third-party source code, firmware, kernel, proprietary game, or anti-cheat
+binary is redistributed. See docs/UPSTREAM.md for provenance and license notes.

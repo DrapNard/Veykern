@@ -1,0 +1,22 @@
+# Delivery validation
+
+This snapshot contains original Rust source, design documents, tests, shell
+scripts and a local Arch packaging template. No binary is included.
+
+Performed in the authoring environment:
+
+- Shell syntax checks for all three scripts and the PKGBUILD (`bash -n`).
+- TOML parsing for Cargo.toml and Cargo.lock.
+- YAML parsing for the CI workflow.
+- Verification of 11 relative Markdown links.
+- Test creation and inspection of the local package tarball layout.
+
+Not performed: Rust compilation, rustfmt, Clippy, Rust unit and integration test
+execution, package installation, Podman execution, KVM boot, networking and mount
+isolation validation, GPU benchmarks, Steam/Proton, VR or anti-cheat validation.
+The environment has no Rust toolchain, Podman or KVM device. The first target
+machine step is `cargo fmt`, followed by `scripts/check.sh`; formatting and code
+corrections may be necessary. Do not treat the presence of CI as a passing run.
+
+The `trusted` mode is reserved and deliberately unavailable. Only the native and
+krun CLI integration paths are implemented, and both require real Linux tests.

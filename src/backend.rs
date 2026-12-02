@@ -1,0 +1,177 @@
+//! Translation of Veykern policy into the documented local Podman CLI.
+//!
+//! References: docs/UPSTREAM.md; `man krun` for the krun.* annotations.
+
+use crate::model::{Mode, WorkloadName, WorkloadSpec, MODE_LABEL, OWNER_LABEL};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub args: Vec<String>,
+}
+
+impl Plan {
+    pub fn local(arguments: impl IntoIterator<Item = String>) -> Self {
+        let mut args = vec!["--remote=false".to_owned()];
+        args.extend(arguments);
+        Self { args }
+    }
+
+    /// JSON string array for inspection. This is data, never shell syntax.
+    pub fn json(&self) -> String {
+        let encoded = self.args.iter().map(|arg| json_string(arg)).collect::<Vec<_>>();
+        format!("{{\"program\":\"podman\",\"args\":[{}]}}", encoded.join(","))
+    }
+}
+
+fn json_string(value: &str) -> String {
+    let mut result = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '"' => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            c if c <= '\u{1f}' => result.push_str(&format!("\\u{:04x}", c as u32)),
+            c => result.push(c),
+        }
+    }
+    result.push('"');
+    result
+}
+
+pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
+    spec.validate()?;
+    let runtime = match spec.mode {
+        Mode::Native => "crun",
+        Mode::Isolated => "krun",
+        Mode::Trusted => return Err("trusted backend unavailable".into()),
+    };
+    let mut args = vec![
+        "run".into(),
+        format!("--runtime={runtime}"),
+        format!("--name={}", spec.name.container_name()),
+        format!("--label={OWNER_LABEL}=true"),
+        format!("--label={MODE_LABEL}={}", spec.mode.name()),
+        "--pull=never".into(),
+        "--read-only".into(),
+        "--cap-drop=ALL".into(),
+        "--security-opt=no-new-privileges".into(),
+        "--image-volume=ignore".into(),
+        format!("--cpus={}", spec.cpus),
+    ];
+    if !spec.network {
+        args.push("--network=none".into());
+    }
+    if spec.mode == Mode::Native {
+        args.push(format!("--memory={}m", spec.ram_mib));
+    }
+    if spec.mode == Mode::Isolated {
+        args.push(format!("--annotation=krun.cpus={}", spec.cpus));
+        args.push(format!("--annotation=krun.ram_mib={}", spec.ram_mib));
+        if let Some(flags) = spec.gpu_flags {
+            args.push(format!("--annotation=krun.gpu_flags={flags}"));
+        }
+    }
+    for mount in &spec.mounts {
+        args.push(format!("--volume={}", mount.volume_argument()));
+    }
+    if spec.detach {
+        args.push("--detach".into());
+    }
+    if spec.ephemeral {
+        args.push("--rm".into());
+    }
+    if spec.tty {
+        args.extend(["--interactive".into(), "--tty".into()]);
+    }
+    args.push("--".into());
+    args.push(spec.image.clone());
+    args.extend(spec.command.clone());
+    Ok(Plan::local(args))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Operation {
+    Inspect,
+    Logs,
+    Stop,
+    Remove,
+}
+
+pub fn list() -> Plan {
+    Plan::local(["ps".into(), "--all".into(), format!("--filter=label={OWNER_LABEL}=true")])
+}
+
+pub fn owner_check(name: &WorkloadName) -> Plan {
+    Plan::local([
+        "container".into(), "inspect".into(), "--format".into(),
+        format!("{{{{ index .Config.Labels \"{OWNER_LABEL}\" }}}}"), name.container_name(),
+    ])
+}
+
+pub fn lifecycle(operation: Operation, name: &WorkloadName) -> Plan {
+    let verb = match operation {
+        Operation::Inspect => "inspect",
+        Operation::Logs => "logs",
+        Operation::Stop => "stop",
+        Operation::Remove => "rm",
+    };
+    let mut args = if matches!(operation, Operation::Inspect) {
+        vec!["container".into(), verb.into()]
+    } else {
+        vec![verb.into()]
+    };
+    args.push(name.container_name());
+    Plan::local(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(mode: Mode) -> WorkloadSpec {
+        WorkloadSpec {
+            name: WorkloadName::parse("test").unwrap(), image: "alpine:3.22".into(),
+            mode, cpus: 2, ram_mib: 2048, network: false, mounts: vec![], gpu_flags: None,
+            detach: false, ephemeral: false, tty: false, command: vec!["echo".into(), "a; b".into()],
+        }
+    }
+
+    #[test]
+    fn isolated_plan_never_falls_back() {
+        let plan = launch(&spec(Mode::Isolated)).unwrap();
+        for arg in ["--runtime=krun", "--network=none", "--pull=never", "--read-only", "--annotation=krun.cpus=2", "--annotation=krun.ram_mib=2048"] {
+            assert!(plan.args.iter().any(|a| a == arg), "missing {arg}");
+        }
+        assert_eq!(plan.args.last().unwrap(), "a; b");
+    }
+
+    #[test]
+    fn native_and_trusted_have_distinct_behavior() {
+        let native = launch(&spec(Mode::Native)).unwrap();
+        assert!(native.args.iter().any(|a| a == "--runtime=crun"));
+        assert!(!native.args.iter().any(|a| a.contains("krun.")));
+        assert!(launch(&spec(Mode::Trusted)).is_err());
+    }
+
+    #[test]
+    fn invalid_resource_requests_fail() {
+        let mut request = spec(Mode::Isolated);
+        request.cpus = 0;
+        assert!(launch(&request).is_err());
+        request.cpus = 2;
+        request.ram_mib = 127;
+        assert!(launch(&request).is_err());
+        request.ram_mib = 1024;
+        request.mode = Mode::Native;
+        request.gpu_flags = Some(64);
+        assert!(launch(&request).is_err());
+    }
+
+    #[test]
+    fn json_does_not_inject_arguments() {
+        let plan = Plan::local(["a\"b\n\\c\t".into()]);
+        assert_eq!(plan.json(), r#"{"program":"podman","args":["--remote=false","a\"b\n\\c\t"]}"#);
+    }
+}

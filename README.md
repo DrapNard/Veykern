@@ -1,0 +1,84 @@
+# Veykern
+
+Isolated Application Runtime
+
+**Status:** 0.1.0-alpha.1 — development prototype. Not a security-certified product.
+
+Veykern is a Linux application runtime designed to combine container-like
+workflows with an independent guest kernel. It delegates virtualization to
+existing runtimes, keeps host services on the host where practical, and avoids
+requiring a second desktop operating system or a reboot for each application.
+
+Maintainer: [DrapNard](https://github.com/DrapNard).
+
+## What exists today
+
+- A Rust CLI with explicit native (`crun`) and microVM (`krun`) backends.
+- Rootless local Podman lifecycle management, with no silent fallback to native.
+- Explicit CPU/RAM sizing, optional network and read-only file exports.
+- Optional experimental virtio-GPU configuration via upstream krun annotations.
+- Command planning, host diagnostics, workload inspection and lifecycle control.
+- A test suite, host smoke-test script, CI definition and architecture documentation.
+
+The `trusted` mode is reserved: it fails closed. Veykern does not supply or
+spoof TPM evidence, Secure Boot, platform identity, or anti-cheat checks.
+EAC compatibility, Steam/Proton integration, Wayland/audio forwarding, VR and
+hardware attestation are **not implemented or validated** by this release.
+The GPU option is an upstream configuration pass-through, not proof of working
+hardware acceleration. A separate guest kernel is not protection from a malicious
+host under ordinary KVM.
+
+## Quick start
+
+On Arch/CachyOS, install Rust, Podman, crun and krun (verify the availability
+of the packages in your configured repositories). The microVM runtime also
+needs its matching libkrun/libkrunfw stack and access to `/dev/kvm`. Do not run
+Veykern with sudo. For native mode, krun and KVM are not required.
+
+```sh
+cargo fmt
+cargo build --locked --release
+cargo test --locked
+cargo install --path . --locked
+veykern doctor
+podman pull docker.io/library/alpine:3.22
+veykern plan --name hello --image docker.io/library/alpine:3.22 -- uname -a
+veykern run --name hello --image docker.io/library/alpine:3.22 -- uname -a
+veykern list
+veykern remove hello
+```
+
+The default backend is `isolated`. The image is never pulled implicitly.
+Use `--mode native` to select an ordinary OCI container explicitly. Use
+`--network` to opt in to Podman's default network. Use `--mount-ro` for
+an explicit host-to-guest read-only file export:
+
+```sh
+mkdir -p "$HOME/veykern-demo"
+veykern run --name files --image docker.io/library/alpine:3.22 \
+  --mount-ro "$HOME/veykern-demo:/mnt/demo" -- ls -la /mnt/demo
+```
+
+Workloads persist after exit for inspection; `remove` deletes a stopped
+workload, not its shared host files. `--ephemeral` asks Podman to remove it
+on exit. `--detach` runs in the background. See `veykern help`.
+
+## Documentation
+
+- [Architecture and design decisions](docs/ARCHITECTURE.md)
+- [Security and trust model](docs/SECURITY.md)
+- [Runtime interfaces and CLI](docs/INTERFACES.md)
+- [Graphics, desktop and gaming](docs/DESKTOP.md)
+- [Kernel and attestation design](docs/ATTESTATION.md)
+- [Development roadmap and acceptance gates](docs/ROADMAP.md)
+- [Testing and benchmarks](docs/TESTING.md)
+- [Upstream projects and licensing](docs/UPSTREAM.md)
+- [Arch installation](docs/INSTALL.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Delivery validation](VALIDATION.md)
+
+## License
+
+Apache-2.0 for original Veykern code. External dependencies retain their own
+licenses. No affiliation with Valve, Epic Games, Qubes OS or upstream projects
+is implied.

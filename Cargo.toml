@@ -1,0 +1,13 @@
+[package]
+name = "veykern"
+version = "0.1.0-alpha.1"
+edition = "2021"
+rust-version = "1.74"
+authors = ["DrapNard"]
+description = "Isolated Application Runtime"
+license = "Apache-2.0"
+repository = "https://github.com/DrapNard/veykern"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
