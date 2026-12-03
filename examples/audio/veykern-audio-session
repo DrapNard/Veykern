@@ -24,7 +24,7 @@ socket="$XDG_RUNTIME_DIR/pulse.sock"
 # Per-VM user-mode server avoids a setuid transition with the dropped capabilities.
 # Only an in-guest virtual sink is loaded. Authentication is local to this VM.
 pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit=yes \
-    --disallow-module-loading=yes --enable-shm=no --use-pid-file=no \
+    --disallow-module-loading=yes --disable-shm=yes --use-pid-file=no \
     --log-target=stderr -n \
     -L "module-native-protocol-unix socket=$socket auth-anonymous=1" \
     -L 'module-null-sink sink_name=veykern rate=48000 channels=2 format=s16le' &
