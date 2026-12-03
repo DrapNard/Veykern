@@ -34,3 +34,10 @@ Six synthetic Vulkan parser cases passed, including a multi-device negative
 case. Shell scripts passed `bash -n`. The Vulkan guest image was not built
 and the hardware probe was not executed: Podman, KVM and Rust are unavailable
 in this environment. No runtime source changes other than the package version.
+
+## Alpha.3 GPU synchronization
+
+The maintainer's alpha.2 GPU investigation is recorded in
+[the CachyOS GPU results](docs/results/cachyos-alpha2-gpu.md). The successful
+minimal queue probe used a separately patched krun and flags 962. The updated
+smoke script and full Vulkan rendering have not been tested on the target.

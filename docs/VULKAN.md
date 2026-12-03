@@ -17,15 +17,28 @@ podman build -t localhost/veykern-vulkan:dev -f examples/vulkan/Containerfile ex
 ./scripts/smoke-vulkan.sh
 ```
 
-The default flags (704) combine Venus, NO_VIRGL and RENDER_SERVER, following the
-upstream virglrenderer flag declarations. Verify the values against your installed
+The default flags (962) combine THREAD_SYNC (2), VENUS (64), NO_VIRGL (128),
+ASYNC_FENCE_CB (256) and RENDER_SERVER (512). The maintainer observed a hang
+at vkQueueWaitIdle with 704 and a successful minimal Vulkan probe with 962.
+See [the recorded test](results/cachyos-alpha2-gpu.md). Verify the values against your installed
 renderer/runtime version. `VEYKERN_GPU_FLAGS` allows a verified alternative.
 The current upstream krun code expects `/usr/libexec/virgl_render_server` and
 `/usr/bin/bwrap` for the render-server mode. Arch's virglrenderer package has
 listed `/usr/lib/virgl_render_server` instead. Installed builds may differ.
 If the runtime fails with a missing executable, report the package versions and
 error; the script does not change host files, permissions or security settings.
-The diagnostic does not automatically retry with another mode.
+The diagnostic does not automatically retry with another mode. It uses a
+30-second timeout by default (`VEYKERN_GPU_TIMEOUT` in seconds), streams output,
+and attempts bounded cleanup. The patched NVIDIA runtime must be selected by
+Podman as `krun` for this CLI-based smoke test; the direct command below permits
+testing a local runtime without changing the system configuration.
+
+```sh
+timeout -k 5s 30s podman --runtime "$HOME/Dev/crun-veykern/krun" run --rm \
+  --annotation krun.gpu_flags=962 --annotation krun.ram_mib=4096 \
+  -e 'VK_LOADER_LAYERS_DISABLE=~implicit~' \
+  localhost/veykern-vulkan:dev vulkaninfo --summary
+```
 
 The output must show a Venus driver and a discrete/integrated GPU device type
 in the same device summary. This proves enumeration only, not hardware-backed

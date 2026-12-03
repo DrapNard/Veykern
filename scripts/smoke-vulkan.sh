@@ -3,9 +3,13 @@
 set -euo pipefail
 cli=${VEYKERN_BIN:-veykern}
 image=${VEYKERN_VULKAN_IMAGE:-localhost/veykern-vulkan:dev}
-# Upstream virgl flags: VENUS (1<<6), NO_VIRGL (1<<7), RENDER_SERVER (1<<9).
+# Upstream virgl flags: THREAD_SYNC (1<<1), VENUS (1<<6), NO_VIRGL (1<<7),
+# ASYNC_FENCE_CB (1<<8), RENDER_SERVER (1<<9).
 # See docs/VULKAN.md. Override for a different verified renderer build.
-flags=${VEYKERN_GPU_FLAGS:-704}
+flags=${VEYKERN_GPU_FLAGS:-962}
+limit=${VEYKERN_GPU_TIMEOUT:-30}
+[[ "$limit" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "Invalid timeout in seconds" >&2; exit 2; }
+command -v timeout >/dev/null
 command -v "$cli" >/dev/null
 command -v podman >/dev/null
 [[ "$flags" =~ ^[1-9][0-9]{0,9}$ ]] || { echo 'Invalid decimal GPU flags' >&2; exit 2; }
@@ -25,25 +29,32 @@ if (( flags & 512 )) && [[ ! -x /usr/libexec/virgl_render_server ]]; then
     fi
 fi
 name="vulkan-$$"
-cleanup() { "$cli" remove "$name" >/dev/null 2>&1 || true; }
+output=$(mktemp)
+cleanup() {
+    timeout -k 2s 5s "$cli" remove "$name" >/dev/null 2>&1 || true
+    rm -f -- "$output"
+}
 trap cleanup EXIT
 printf 'Requesting experimental GPU flags: %s\n' "$flags" >&2
-if ! output=$("$cli" run --name "$name" --image "$image" --mode isolated \
-    --gpu-flags "$flags" --cpus 2 --ram-mib 2048 --ephemeral -- sh -ec '
+if timeout -k 5s "${limit}s" "$cli" run --name "$name" --image "$image" --mode isolated \
+    --gpu-flags "$flags" --cpus 2 --ram-mib 4096 --ephemeral -- sh -ec '
         uname -r >&2
         ls -l /dev/dri >&2
         export LC_ALL=C
+        export VK_LOADER_LAYERS_DISABLE="~implicit~"
         vulkaninfo --summary
-    '); then
-    printf '%s\n' "$output"
-    echo 'Vulkan probe failed. No fallback attempted.' >&2
-    exit 1
+    ' | tee "$output"; then
+    :
+else
+    status=$?
+    printf 'Vulkan probe failed (exit %s). No fallback attempted.\n' "$status" >&2
+    printf 'Check remaining workload with: %s inspect %s\n' "$cli" "$name" >&2
+    exit "$status"
 fi
-printf '%s\n' "$output"
 # Check the driver identifier and hardware device type within the SAME device.
 # Reject software-only enumeration and unrelated devices.
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-if ! printf '%s\n' "$output" | awk -f "$script_dir/lib/venus-summary.awk"; then
+if ! awk -f "$script_dir/lib/venus-summary.awk" "$output"; then
     echo 'No Venus hardware-type Vulkan device reported; probe not passed.' >&2
     exit 1
 fi
