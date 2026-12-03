@@ -31,6 +31,18 @@ test -S "$socket"
 waypipe --no-gpu --oneshot -s "$socket" server -- "$@" </dev/null >&2 3<&-
 "#;
 
+/// Multi-connection guest transport. No binary protocol on stdout.
+pub const GUEST_VSOCK: &str = r#"
+unset WAYLAND_SOCKET WAYLAND_DISPLAY DISPLAY
+XDG_RUNTIME_DIR=$(mktemp -d /tmp/veykern.XXXXXX)
+export XDG_RUNTIME_DIR
+chmod 700 "$XDG_RUNTIME_DIR"
+trap 'rm -rf -- "$XDG_RUNTIME_DIR"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern server -- "$@" </dev/null
+"#;
+
 #[cfg(not(unix))]
 pub fn run(_: &Plan) -> Result<u8, String> {
     Err("Wayland transport requires Unix domain sockets".into())
@@ -221,7 +233,87 @@ mod unix {
         }
     }
 
+    // A multi-connection client stays alive after the application exits.
+    fn wait_socket(socket: &Path, client: &mut ManagedChild) -> Result<(), String> {
+        let deadline = Instant::now() + STARTUP;
+        loop {
+            if let Some(status) = client.0.try_wait().map_err(describe)? {
+                return Err(format!("Waypipe client exited before readiness: {status}"));
+            }
+            match fs::symlink_metadata(socket) {
+                Ok(metadata) if metadata.file_type().is_socket() => return Ok(()),
+                Ok(_) => return Err("Waypipe endpoint is not a Unix socket".into()),
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && Instant::now() < deadline =>
+                {
+                    thread::sleep(POLL)
+                }
+                Err(error) => return Err(format!("Waypipe socket unavailable: {error}")),
+            }
+        }
+    }
+
+    fn supervise_vsock(client: &mut ManagedChild, guest: &mut ManagedChild) -> Result<u8, String> {
+        loop {
+            if let Some(status) = guest.0.try_wait().map_err(describe)? {
+                return Ok(status_code(status));
+            }
+            if let Some(status) = client.0.try_wait().map_err(describe)? {
+                return Err(format!("Waypipe client exited before guest: {status}"));
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    fn run_vsock(plan: &Plan) -> Result<u8, String> {
+        let root = runtime_dir()?;
+        let session = SessionDir::create(&root).map_err(describe)?;
+        let path = session.0.to_str().ok_or("session path must be UTF-8")?;
+        if path.contains(':') || path.contains(',') || path.chars().any(char::is_control) {
+            return Err("session path contains an unsupported volume delimiter".into());
+        }
+        // Mount only the endpoint directory; never expose the actual compositor socket.
+        let socket = session.0.join("client.sock");
+        // CID file is deliberately outside the mounted endpoint directory.
+        let metadata = SessionDir::create(&root).map_err(describe)?;
+        let cidfile = metadata.0.join("container.id");
+        let mut client = ManagedChild(
+            Command::new("waypipe")
+                .args(["--no-gpu", "--compress", "lz4", "--socket"])
+                .arg(&socket)
+                .arg("client")
+                .env_remove("WAYLAND_SOCKET")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|error| format!("cannot launch Waypipe client: {error}"))?,
+        );
+        wait_socket(&socket, &mut client)?;
+        let mut guest = ManagedChild(
+            Command::new("podman")
+                .args(&plan.args[..2])
+                .arg("--cidfile")
+                .arg(&cidfile)
+                .arg(format!("--volume={path}:/run/veykern-bridge:ro"))
+                .args(&plan.args[2..])
+                .stdin(Stdio::null())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(describe)?,
+        );
+        let result = supervise_vsock(&mut client, &mut guest);
+        if !matches!(&result, Ok(0)) || !matches!(guest.0.try_wait(), Ok(Some(_))) {
+            stop_container(&cidfile);
+        }
+        result
+    }
+
     pub fn run(plan: &Plan) -> Result<u8, String> {
+        if plan.wayland_vsock {
+            return run_vsock(plan);
+        }
         let root = runtime_dir()?;
         let session = SessionDir::create(&root).map_err(describe)?;
         let socket = session.0.join("display.sock");
@@ -258,6 +350,24 @@ mod unix {
     mod tests {
         use super::*;
         use std::io::Write;
+
+        #[test]
+        fn vsock_readiness_and_guest_exit_do_not_consume_connection() {
+            use std::os::unix::net::UnixListener;
+            let root = SessionDir::create(&std::env::temp_dir()).unwrap();
+            let endpoint = root.0.join("client.sock");
+            let _listener = UnixListener::bind(&endpoint).unwrap();
+            let mut client = ManagedChild(Command::new("/bin/sleep").arg("30").spawn().unwrap());
+            wait_socket(&endpoint, &mut client).unwrap();
+            let mut guest = ManagedChild(
+                Command::new("/bin/sh")
+                    .args(["-c", "exit 42"])
+                    .spawn()
+                    .unwrap(),
+            );
+            assert_eq!(supervise_vsock(&mut client, &mut guest).unwrap(), 42);
+            assert!(client.0.try_wait().unwrap().is_none());
+        }
 
         #[test]
         fn private_session_is_removed() {

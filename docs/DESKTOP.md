@@ -118,3 +118,40 @@ performance.
 The design minimizes redundant userspace and avoids a second compositor where
 possible. Do not publish speculative overhead percentages. Use matched workloads,
 record p50/p95/p99 frame times and memory, and document driver and runtime versions.
+
+## Multi-connection VSOCK preview
+
+`--display wayland-vsock` selects the opt-in transport validated manually with
+Firefox and Waypipe 0.11.3. The existing `--display wayland` retains STDIO SHM
+for compatibility. No automatic fallback. Requires an absolute `--runtime`
+pointing to the Veykern crun fork with `krun.veykern_wayland=1` (maintainer
+commit `1a34fb42`), libkrun with `krun_add_vsock_port2`, and `--ephemeral`.
+The runtime creates a fresh private endpoint directory per invocation, mounts
+it read-only at `/run/veykern-bridge`, and connects guest port 41000 to its
+`client.sock`. The container ID file is outside that mount. Waypipe uses LZ4,
+multiple connections, and SHM only; no Weston, no host compositor socket mount,
+no DMA-BUF or zero-copy claim. The port is scoped to the VM; concurrent sessions
+still require distinct workload names. `plan` is offline and describes the
+transport; the transient CID file and bind mount are added only during `run`.
+The runtime path is a caller assertion, not attestation of the patch. A runtime
+that ignores the annotation may fail or hang when applications connect.
+Normal exit cleans owned children and directories; abrupt process termination
+can leave resources. This is not a security boundary or an audio broker.
+
+```sh
+veykern run --name firefox --image localhost/veykern-desktop:dev \
+  --mode isolated --runtime "$HOME/Dev/crun-veykern/krun" \
+  --display wayland-vsock --persist --network --gpu-flags 962 \
+  --ram-mib 4096 --cpus 4 --ephemeral -- \
+  env GDK_BACKEND=wayland MOZ_ENABLE_WAYLAND=1 firefox --no-remote
+```
+
+Acceptance: Firefox opens directly, dialogs and multiple windows work, bookmarks
+survive relaunch, two distinct named applications run concurrently, and their
+socket directories disappear on normal exit. Try `weston-simple-shm` without
+`--network` to check that the graphics channel does not require IP networking.
+Do not treat this functional test as a network or isolation audit. D-Bus session
+setup, generic port mappings and playback/capture permissions remain future work.
+
+References: https://manpages.debian.org/unstable/waypipe/waypipe.1.en.html
+and https://github.com/libkrun/libkrun/blob/main/docs/security-model.md

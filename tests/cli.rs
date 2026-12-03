@@ -285,3 +285,66 @@ fn desktop_accepts_explicit_gpu_flags() {
     assert!(plan.contains("--annotation=krun.gpu_flags=962"));
     assert!(plan.contains("--no-gpu"));
 }
+
+#[test]
+fn vsock_plan_is_explicit_and_offline() {
+    let output = binary()
+        .args([
+            "plan",
+            "--name",
+            "demo",
+            "--image",
+            "local/demo:dev",
+            "--display",
+            "wayland-vsock",
+            "--runtime",
+            "/home/user/krun",
+            "--ephemeral",
+            "--persist",
+            "--gpu-flags",
+            "962",
+            "--",
+            "echo",
+            "a; $(id)",
+        ])
+        .env("PATH", "/nonexistent")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let plan = String::from_utf8(output.stdout).unwrap();
+    for value in [
+        "\"transport\":\"vsock-shm\"",
+        "--annotation=krun.veykern_wayland=1",
+        "2:41000",
+        "wayland-veykern",
+        "--network=none",
+        "--annotation=krun.gpu_flags=962",
+        "a; $(id)",
+    ] {
+        assert!(plan.contains(value), "missing {value}");
+    }
+    assert!(!plan.contains("--oneshot"));
+    assert!(!plan.contains("--interactive"));
+    assert!(!plan.contains("--log-driver=none"));
+}
+
+#[test]
+fn vsock_requires_patched_runtime_and_ephemeral() {
+    for extra in [vec!["--ephemeral"], vec!["--runtime", "/home/user/krun"]] {
+        let output = binary()
+            .args([
+                "plan",
+                "--name",
+                "demo",
+                "--image",
+                "alpine",
+                "--display",
+                "wayland-vsock",
+            ])
+            .args(extra)
+            .args(["--", "echo"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+    }
+}

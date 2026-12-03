@@ -37,3 +37,10 @@
 - Explicit private networking when requested.
 - Opt-in Pulse-compatible TCP endpoint and explicit cookie file export.
 - Browser image and service smoke test. No host audio server changes.
+
+## Unreleased — Wayland VSOCK preview
+
+- Opt-in multi-connection Wayland transport with a private per-launch endpoint,
+  LZ4, and unchanged STDIO compatibility path.
+- Offline plan metadata, foreground lifecycle, and guest wrapper tests.
+- Requires the existing Veykern crun patch; no host audio socket exposure.

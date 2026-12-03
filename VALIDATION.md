@@ -69,3 +69,10 @@ separation and exit status 42. The host Rust bridge and real VM remain untested.
 ## Desktop services development preview
 
 Source changes and offline test cases supplied. Rust compilation, real volume persistence in krun, positive/negative networking, audio, and Firefox require target validation. See `docs/SERVICES.md`.
+
+## Wayland VSOCK preview
+
+Maintainer reports direct Firefox over VSOCK works with crun commit 1a34fb42.
+Desktop services smoke test passed persistence and positive/negative HTTPS.
+Automated CLI transport and concurrent sessions still require target validation.
+The guest wrapper mock is not a real Waypipe/VSOCK test.

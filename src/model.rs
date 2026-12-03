@@ -157,6 +157,7 @@ pub struct WorkloadSpec {
     pub gpu_flags: Option<u32>,
     pub runtime: Option<PathBuf>,
     pub wayland: bool,
+    pub wayland_vsock: bool,
     pub detach: bool,
     pub ephemeral: bool,
     pub tty: bool,
@@ -198,6 +199,9 @@ impl WorkloadSpec {
                     "runtime override requires an absolute UTF-8 path in isolated mode".into(),
                 );
             }
+        }
+        if self.wayland_vsock && (!self.wayland || self.runtime.is_none() || !self.ephemeral) {
+            return Err("Wayland VSOCK requires --display wayland-vsock, an explicit patched --runtime and --ephemeral".into());
         }
         if self.wayland {
             if self.mode != Mode::Isolated || self.detach || self.tty || self.command.is_empty() {

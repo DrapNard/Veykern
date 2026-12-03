@@ -30,7 +30,7 @@ Options:
   --mount-ro HOST:GUEST            Export a selected file/directory read-only
   --gpu-flags N                   Experimental krun GPU flags (decimal)
   --runtime PATH                  Explicit absolute isolated runtime override
-  --display none|wayland          Default: none; experimental Wayland SHM
+  --display none|wayland|wayland-vsock  Default: none; explicit VSOCK preview
   --detach                        Start in background
   --ephemeral                     Remove after exit
   --tty                           Attach an interactive terminal
@@ -50,6 +50,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
     let mut gpu_flags = None;
     let mut runtime_path = None;
     let mut wayland = false;
+    let mut wayland_vsock = false;
     let mut detach = false;
     let mut ephemeral = false;
     let mut tty = false;
@@ -85,13 +86,15 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--ephemeral" => ephemeral = true,
             "--tty" => tty = true,
             "--runtime" => runtime_path = Some(PathBuf::from(value()?)),
-            "--display" => {
-                wayland = match value()? {
-                    "none" => false,
-                    "wayland" => true,
-                    _ => return Err("display must be none or wayland".into()),
+            "--display" => match value()? {
+                "none" => {}
+                "wayland" => wayland = true,
+                "wayland-vsock" => {
+                    wayland = true;
+                    wayland_vsock = true;
                 }
-            }
+                _ => return Err("display must be none, wayland or wayland-vsock".into()),
+            },
             "--gpu-flags" => {
                 gpu_flags = Some(
                     value()?
@@ -124,6 +127,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
         gpu_flags,
         runtime: runtime_path,
         wayland,
+        wayland_vsock,
         detach,
         ephemeral,
         tty,

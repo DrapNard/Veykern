@@ -8,6 +8,7 @@ use crate::model::{Mode, WorkloadName, WorkloadSpec, MODE_LABEL, OWNER_LABEL};
 pub struct Plan {
     pub args: Vec<String>,
     pub wayland: bool,
+    pub wayland_vsock: bool,
 }
 
 impl Plan {
@@ -17,6 +18,7 @@ impl Plan {
         Self {
             args,
             wayland: false,
+            wayland_vsock: false,
         }
     }
 
@@ -27,7 +29,9 @@ impl Plan {
             .iter()
             .map(|arg| json_string(arg))
             .collect::<Vec<_>>();
-        let display = if self.wayland {
+        let display = if self.wayland_vsock {
+            r#", "display":"wayland", "transport":"vsock-shm", "runtime_mount":"private session directory""#
+        } else if self.wayland {
             r#", "display":"wayland", "transport":"stdio-shm""#
         } else {
             ""
@@ -112,7 +116,12 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     if spec.tty {
         args.extend(["--interactive".into(), "--tty".into()]);
     }
-    if spec.wayland {
+    if spec.wayland_vsock {
+        args.extend([
+            "--annotation=krun.veykern_wayland=1".into(),
+            "--entrypoint=/bin/sh".into(),
+        ]);
+    } else if spec.wayland {
         args.extend([
             "--interactive".into(),
             "--log-driver=none".into(),
@@ -122,15 +131,17 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     args.push("--".into());
     args.push(spec.image.clone());
     if spec.wayland {
-        args.extend([
-            "-ec".into(),
-            crate::desktop::GUEST_BRIDGE.into(),
-            "veykern-wayland".into(),
-        ]);
+        let bridge = if spec.wayland_vsock {
+            crate::desktop::GUEST_VSOCK
+        } else {
+            crate::desktop::GUEST_BRIDGE
+        };
+        args.extend(["-ec".into(), bridge.into(), "veykern-wayland".into()]);
     }
     args.extend(spec.command.clone());
     let mut plan = Plan::local(args);
     plan.wayland = spec.wayland;
+    plan.wayland_vsock = spec.wayland_vsock;
     Ok(plan)
 }
 
@@ -193,6 +204,7 @@ mod tests {
             gpu_flags: None,
             runtime: None,
             wayland: false,
+            wayland_vsock: false,
             detach: false,
             ephemeral: false,
             tty: false,
