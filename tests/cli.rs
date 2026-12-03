@@ -225,7 +225,6 @@ fn desktop_rejects_unsupported_combinations() {
         vec!["--mode", "native"],
         vec!["--detach"],
         vec!["--tty"],
-        vec!["--gpu-flags", "962"],
         vec!["--runtime", "relative/krun"],
     ] {
         let output = binary()
@@ -257,4 +256,32 @@ fn desktop_rejects_unsupported_combinations() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn desktop_accepts_explicit_gpu_flags() {
+    let output = binary()
+        .args([
+            "plan",
+            "--name",
+            "demo",
+            "--mode",
+            "isolated",
+            "--image",
+            "alpine",
+            "--display",
+            "wayland",
+            "--gpu-flags",
+            "962",
+            "--",
+            "echo",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+
+    let plan = String::from_utf8(output.stdout).unwrap();
+    assert!(plan.contains("--annotation=krun.gpu_flags=962"));
+    assert!(plan.contains("--no-gpu"));
 }

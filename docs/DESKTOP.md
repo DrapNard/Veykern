@@ -55,8 +55,8 @@ The original manual test image can also be reused; no guest entrypoint changes
 are necessary. The image must contain `/bin/sh`, Waypipe, socat, mktemp, seq,
 chmod, sleep and the requested application. Use compatible Waypipe versions at
 both ends (`waypipe --version`). The CLI refuses `--tty`, `--detach`, native
-mode, omitted commands and `--gpu-flags` with this display mode. It is not a GPU
-presentation path; GPU flags are still available for headless workloads.
+mode and omitted commands. Explicit GPU flags may enable guest rendering,
+while presentation remains SHM-only. This combination is experimental.
 
 The compositor is selected through `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`,
 not via desktop-specific APIs. KDE is the only manually validated compositor;

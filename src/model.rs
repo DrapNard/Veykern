@@ -198,9 +198,6 @@ impl WorkloadSpec {
             if self.mode != Mode::Isolated || self.detach || self.tty || self.command.is_empty() {
                 return Err("Wayland requires isolated mode, an explicit command, foreground execution and no tty".into());
             }
-            if self.gpu_flags.is_some() {
-                return Err("Wayland SHM does not support gpu-flags in this release".into());
-            }
         }
         if self.detach && self.tty {
             return Err("detach and tty cannot be combined".into());

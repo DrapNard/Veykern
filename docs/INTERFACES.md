@@ -25,8 +25,7 @@ to `/mnt/...` or `/opt/veykern/...`. The image is one explicit OCI reference.
 The command after `--` is passed as separate arguments; omitted commands use the
 image default for non-desktop workloads. The desktop path uses a fixed guest
 shell wrapper with separate literal application arguments, never interpolated shell code.
-Wayland requires an explicit command, isolated foreground mode, no TTY, and no
-GPU flags. See [desktop documentation](DESKTOP.md).
+Wayland requires an explicit command, isolated foreground mode, and no TTY. Explicit GPU flags are experimental. See [desktop documentation](DESKTOP.md).
 
 `plan` prints a JSON object with an argument array and does not execute Podman.
 It can resolve and validate local mount paths. Desktop plans include the display and transport metadata; a private runtime-generated CID file is added only when launching. `doctor` reports diagnostics and
