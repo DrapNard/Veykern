@@ -65,3 +65,7 @@ Markdown links, and a real socat binary-stream round trip with a mock Waypipe
 peer (`python3 scripts/test-wayland-guest.py`). The latter confirmed literal
 arguments including shell metacharacters, bidirectional binary data, stderr
 separation and exit status 42. The host Rust bridge and real VM remain untested.
+
+## Desktop services development preview
+
+Source changes and offline test cases supplied. Rust compilation, real volume persistence in krun, positive/negative networking, audio, and Firefox require target validation. See `docs/SERVICES.md`.

@@ -1,0 +1,3 @@
+FROM localhost/veykern-wayland:dev
+RUN pacman -Syu --noconfirm --needed firefox curl libpulse vulkan-tools vulkan-virtio \
+    && pacman -Scc --noconfirm

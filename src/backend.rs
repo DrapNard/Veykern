@@ -81,9 +81,15 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         "--image-volume=ignore".into(),
         format!("--cpus={}", spec.cpus),
     ];
-    if !spec.network {
-        args.push("--network=none".into());
-    }
+    args.push(
+        if spec.network {
+            "--network=private"
+        } else {
+            "--network=none"
+        }
+        .into(),
+    );
+    spec.services.append_args(&spec.name, &mut args);
     if spec.mode == Mode::Native {
         args.push(format!("--memory={}m", spec.ram_mib));
     }
@@ -182,6 +188,7 @@ mod tests {
             cpus: 2,
             ram_mib: 2048,
             network: false,
+            services: crate::services::Services::default(),
             mounts: vec![],
             gpu_flags: None,
             runtime: None,

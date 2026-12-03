@@ -49,3 +49,7 @@ broker should be a separate unprivileged process with authenticated channels.
 Avoid raw generic host command execution. Define versioned messages for display,
 audio and approved data transfer only after selecting the transport. A service
 manager can optionally use systemd user units once lifecycle semantics are stable.
+
+## Desktop services extension
+
+`--persist`, `--audio-server tcp:HOST:PORT`, `--audio-cookie GUEST_PATH`, and `data list|inspect|remove` are documented in [desktop services](SERVICES.md). Explicit networking now requests `private`; no network remains `none`.

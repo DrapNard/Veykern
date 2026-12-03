@@ -72,3 +72,7 @@ until a complete trust design and relevant third-party approval exist.
 Until a dedicated security contact is established, avoid posting exploit details
 or secrets publicly. Contact the maintainer through an available private GitHub
 channel. Do not rely on this prototype for sensitive production workloads.
+
+## Persistent storage and audio preview
+
+See [desktop services](SERVICES.md) for the opt-in volume, network, audio endpoint and residual risks. A named volume is not a quota or encryption mechanism. Audio TCP is not a permission broker.

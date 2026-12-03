@@ -81,6 +81,14 @@ Use `--runtime /absolute/path/to/krun` for a trusted custom runtime. This is
 SHM-only and not yet a hardened proxy. See [desktop documentation](docs/DESKTOP.md)
 for requirements, limitations and cleanup.
 
+## Desktop services (development preview)
+
+Use `--persist` for a dedicated application home that survives container removal.
+`--network` requests an explicit private network. `--audio-server tcp:HOST:PORT`
+selects an existing Pulse-compatible endpoint; it does not expose host audio
+sockets automatically. See [desktop services](docs/SERVICES.md) for limitations,
+volume lifecycle, browser acceptance tests and upstream references.
+
 ## Documentation
 
 - [Architecture and design decisions](docs/ARCHITECTURE.md)

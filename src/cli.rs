@@ -13,6 +13,9 @@ Usage:
   veykern plan --name NAME --image IMAGE [OPTIONS] [-- COMMAND ARG...]
   veykern run  --name NAME --image IMAGE [OPTIONS] [-- COMMAND ARG...]
   veykern list
+  veykern data list
+  veykern data inspect NAME
+  veykern data remove NAME --yes
   veykern inspect|logs|stop|remove NAME
   veykern version
 
@@ -20,7 +23,10 @@ Options:
   --mode isolated|native|trusted   Default: isolated; trusted is unavailable
   --cpus N                        Default: 2; range 1–16
   --ram-mib N                     Default: 2048; minimum 128
-  --network                       Opt in to runtime networking
+  --network                       Opt in to a private runtime network
+  --persist                       Dedicated persistent application home
+  --audio-server tcp:HOST:PORT     Explicit PulseAudio-compatible endpoint (requires network)
+  --audio-cookie GUEST_PATH        Optional cookie from an explicit read-only file export
   --mount-ro HOST:GUEST            Export a selected file/directory read-only
   --gpu-flags N                   Experimental krun GPU flags (decimal)
   --runtime PATH                  Explicit absolute isolated runtime override
@@ -39,6 +45,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
     let mut cpus = 2;
     let mut ram_mib = 2048;
     let mut network = false;
+    let mut services = crate::services::Services::default();
     let mut mounts = Vec::new();
     let mut gpu_flags = None;
     let mut runtime_path = None;
@@ -69,6 +76,11 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--cpus" => cpus = value()?.parse().map_err(|_| "invalid CPU count")?,
             "--ram-mib" => ram_mib = value()?.parse().map_err(|_| "invalid RAM size")?,
             "--network" => network = true,
+            "--persist" => services.persist = true,
+            "--audio-server" => {
+                services.audio = Some(crate::services::PulseEndpoint::parse(value()?)?)
+            }
+            "--audio-cookie" => services.audio_cookie = Some(value()?.to_owned()),
             "--detach" => detach = true,
             "--ephemeral" => ephemeral = true,
             "--tty" => tty = true,
@@ -107,6 +119,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
         cpus,
         ram_mib,
         network,
+        services,
         mounts,
         gpu_flags,
         runtime: runtime_path,
@@ -157,12 +170,36 @@ fn dispatch(args: &[String]) -> Result<u8, Error> {
             }
             host::require_rootless().map_err(runtime)?;
             host::require_mode(spec.mode).map_err(runtime)?;
+            if spec.services.persist {
+                host::ensure_data(&spec.name).map_err(runtime)?;
+            }
             if spec.wayland {
                 crate::desktop::run(&plan).map_err(runtime)
             } else {
                 host::execute(&plan).map_err(runtime)
             }
         }
+        "data" => match rest {
+            [verb] if verb == "list" => {
+                host::require_rootless().map_err(runtime)?;
+                host::execute(&crate::services::data_list()).map_err(runtime)
+            }
+            [verb, name] if verb == "inspect" => {
+                let name = WorkloadName::parse(name).map_err(usage)?;
+                host::require_rootless().map_err(runtime)?;
+                host::require_data(&name).map_err(runtime)?;
+                host::execute(&crate::services::data_inspect(&name)).map_err(runtime)
+            }
+            [verb, name, yes] if verb == "remove" && yes == "--yes" => {
+                let name = WorkloadName::parse(name).map_err(usage)?;
+                host::require_rootless().map_err(runtime)?;
+                host::require_data(&name).map_err(runtime)?;
+                host::execute(&crate::services::data_remove(&name)).map_err(runtime)
+            }
+            _ => Err(usage(
+                "use data list, data inspect NAME or data remove NAME --yes",
+            )),
+        },
         "list" if rest.is_empty() => {
             host::require_rootless().map_err(runtime)?;
             host::execute(&backend::list()).map_err(runtime)

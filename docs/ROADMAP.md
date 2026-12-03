@@ -24,3 +24,7 @@ Future decisions must be documented as ADRs: chosen runtime and versions,
 external kernel packaging, graphical transport, network isolation, broker IPC,
 image and asset provenance, confidential computation. Reject features that
 silently relax the selected security mode.
+
+### Current development priority
+
+Advance real desktop applications before more GPU microbenchmark tuning: persistent data, private networking, audio playback broker, application profiles, X11/OpenGL, then Steam/Proton. VR remains secondary. See [desktop services](SERVICES.md) for the preview and acceptance gates.

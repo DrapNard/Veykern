@@ -30,3 +30,10 @@
 - Architecture, threat model, upstream provenance and future implementation gates.
 - Unit/CLI test sources and an opt-in Linux smoke test; Rust and KVM validation
   pending on the target system.
+
+## Unreleased — desktop services preview
+
+- Dedicated persistent application home and guarded data volume lifecycle.
+- Explicit private networking when requested.
+- Opt-in Pulse-compatible TCP endpoint and explicit cookie file export.
+- Browser image and service smoke test. No host audio server changes.

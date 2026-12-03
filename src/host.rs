@@ -51,6 +51,20 @@ pub fn require_owned(name: &WorkloadName) -> Result<(), String> {
     Ok(())
 }
 
+pub fn require_data(name: &WorkloadName) -> Result<(), String> {
+    let actual = successful_text(&crate::services::data_owner_check(name))?;
+    if actual.trim() != crate::services::expected_data_owner(name) {
+        return Err("existing data volume is not a plain, matching Veykern volume".into());
+    }
+    Ok(())
+}
+
+pub fn ensure_data(name: &WorkloadName) -> Result<(), String> {
+    // --ignore preserves an existing volume; the subsequent inspect checks it.
+    successful_text(&crate::services::data_create(name))?;
+    require_data(name)
+}
+
 fn kvm_access() -> io::Result<()> {
     OpenOptions::new()
         .read(true)

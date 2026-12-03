@@ -135,6 +135,10 @@ impl ReadOnlyMount {
         format!("{}:{}:ro", self.source.display(), self.target)
     }
 
+    pub(crate) fn is_regular_file(&self) -> bool {
+        self.source.is_file()
+    }
+
     pub fn target(&self) -> &str {
         &self.target
     }
@@ -148,6 +152,7 @@ pub struct WorkloadSpec {
     pub cpus: u8,
     pub ram_mib: u32,
     pub network: bool,
+    pub services: crate::services::Services,
     pub mounts: Vec<ReadOnlyMount>,
     pub gpu_flags: Option<u32>,
     pub runtime: Option<PathBuf>,
@@ -199,6 +204,7 @@ impl WorkloadSpec {
                 return Err("Wayland requires isolated mode, an explicit command, foreground execution and no tty".into());
             }
         }
+        self.services.validate(self.network, &self.mounts)?;
         if self.detach && self.tty {
             return Err("detach and tty cannot be combined".into());
         }
