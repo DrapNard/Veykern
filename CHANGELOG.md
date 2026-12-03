@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.4 — experimental Wayland SHM
+
+- Add `--display wayland` foreground transport using Waypipe and Podman stdio.
+- Add explicit `--runtime PATH` for locally patched krun builds.
+- Add a demo image, smoke test, private socket lifecycle and negative CLI tests.
+- Record manual KDE and headless vkmark evidence; new automatic bridge untested.
+- Keep accelerated display, audio, protocol policy and signal-safe cleanup pending.
+
 ## 0.1.0-alpha.3 — GPU synchronization
 
 - Default the experimental Venus diagnostic to flags 962.

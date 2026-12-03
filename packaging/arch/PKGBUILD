@@ -1,6 +1,6 @@
 # Maintainer: DrapNard
 pkgname=veykern
-pkgver=0.1.0.alpha.3
+pkgver=0.1.0.alpha.4
 pkgrel=1
 pkgdesc='Isolated Application Runtime'
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('Apache-2.0')
 depends=('podman' 'crun')
 optdepends=('krun: isolated microVM backend' 'waypipe: experimental Wayland display')
 makedepends=('rust')
-_source='veykern-0.1.0-alpha.3'
+_source='veykern-0.1.0-alpha.4'
 source=("$_source.tar.gz")
 # Local development template only; replace SKIP with a verified release digest.
 sha256sums=('SKIP')
