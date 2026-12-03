@@ -93,6 +93,13 @@ pub fn doctor() -> u8 {
         Err(error) => println!("KVM device: unavailable ({error})"),
     }
     println!("DRI directory: {} (not a GPU capability test)", Path::new("/dev/dri").is_dir());
+    match Command::new("waypipe").arg("--version").output() {
+        Ok(output) if output.status.success() => {
+            println!("Waypipe: {}", String::from_utf8_lossy(&output.stdout).trim());
+        }
+        _ => println!("Waypipe: not found or unavailable (optional desktop dependency)"),
+    }
+    println!("Wayland session environment: {} (not a connection test)", std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("XDG_RUNTIME_DIR").is_some());
     println!("Trusted backend: unavailable");
     if healthy { 0 } else { 1 }
 }

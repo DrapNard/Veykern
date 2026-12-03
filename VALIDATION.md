@@ -49,3 +49,12 @@ copy workloads through direct Podman with patched krun and flags 962. See
 [the benchmark evidence](docs/results/cachyos-alpha3-vkpeak.md) and raw CSV.
 The Veykern CLI runtime selection, repeated performance trials, graphics
 rendering and desktop presentation remain unvalidated.
+
+## Alpha.4
+
+The maintainer reported 13 successful vkmark headless scenes and a manual
+Waypipe SHM window on KDE. See [graphics and desktop evidence](docs/results/cachyos-alpha3-desktop.md).
+The automatic Rust display bridge is new; these earlier manual results do not
+validate it. Rust compiler, rustfmt, Clippy, Podman, KVM and real compositor tests
+remain unavailable in the authoring environment. Run `cargo fmt`, `scripts/check.sh`
+and `scripts/smoke-wayland.sh` on the target machine.

@@ -54,3 +54,14 @@ scripts/benchmark-startup.sh 10 > startup.csv
 This measures full end-to-end CLI start/run/cleanup latency, not just guest boot.
 It alternates execution order and reports raw observations; it does not invent a
 native-versus-VM speedup. Run it on an otherwise idle machine.
+
+## Alpha.4 desktop smoke test
+
+From a Wayland session, build the image as described in [Desktop](DESKTOP.md),
+then run `scripts/smoke-wayland.sh` (optional `VEYKERN_RUNTIME` override). Confirm
+the window appears and animates; close it, record the CLI exit code, and check
+that the temporary runtime directory and ephemeral container are gone. Repeat
+with a deliberately invalid application and confirm failure without a fallback.
+The unit tests cover private directory cleanup and binary stream round-trip;
+CLI tests cover offline plan generation, literal argument preservation and
+unsupported combinations. These are not compositor or isolation tests.

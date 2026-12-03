@@ -7,19 +7,21 @@ use crate::model::{Mode, WorkloadName, WorkloadSpec, MODE_LABEL, OWNER_LABEL};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub args: Vec<String>,
+    pub wayland: bool,
 }
 
 impl Plan {
     pub fn local(arguments: impl IntoIterator<Item = String>) -> Self {
         let mut args = vec!["--remote=false".to_owned()];
         args.extend(arguments);
-        Self { args }
+        Self { args, wayland: false }
     }
 
     /// JSON string array for inspection. This is data, never shell syntax.
     pub fn json(&self) -> String {
         let encoded = self.args.iter().map(|arg| json_string(arg)).collect::<Vec<_>>();
-        format!("{{\"program\":\"podman\",\"args\":[{}]}}", encoded.join(","))
+        let display = if self.wayland { r#", "display":"wayland", "transport":"stdio-shm""# } else { "" };
+        format!("{{\"program\":\"podman\",\"args\":[{}]{display}}}", encoded.join(","))
     }
 }
 
@@ -47,6 +49,7 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         Mode::Isolated => "krun",
         Mode::Trusted => return Err("trusted backend unavailable".into()),
     };
+    let runtime = spec.runtime.as_deref().and_then(std::path::Path::to_str).unwrap_or(runtime);
     let mut args = vec![
         "run".into(),
         format!("--runtime={runtime}"),
@@ -85,10 +88,18 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     if spec.tty {
         args.extend(["--interactive".into(), "--tty".into()]);
     }
+    if spec.wayland {
+        args.extend(["--interactive".into(), "--log-driver=none".into(), "--entrypoint=/bin/sh".into()]);
+    }
     args.push("--".into());
     args.push(spec.image.clone());
+    if spec.wayland {
+        args.extend(["-ec".into(), crate::desktop::GUEST_BRIDGE.into(), "veykern-wayland".into()]);
+    }
     args.extend(spec.command.clone());
-    Ok(Plan::local(args))
+    let mut plan = Plan::local(args);
+    plan.wayland = spec.wayland;
+    Ok(plan)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -133,7 +144,7 @@ mod tests {
     fn spec(mode: Mode) -> WorkloadSpec {
         WorkloadSpec {
             name: WorkloadName::parse("test").unwrap(), image: "alpine:3.22".into(),
-            mode, cpus: 2, ram_mib: 2048, network: false, mounts: vec![], gpu_flags: None,
+            mode, cpus: 2, ram_mib: 2048, network: false, mounts: vec![], gpu_flags: None, runtime: None, wayland: false,
             detach: false, ephemeral: false, tty: false, command: vec!["echo".into(), "a; b".into()],
         }
     }

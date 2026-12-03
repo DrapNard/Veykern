@@ -3,5 +3,6 @@
 
 pub mod backend;
 pub mod cli;
+pub mod desktop;
 pub mod host;
 pub mod model;

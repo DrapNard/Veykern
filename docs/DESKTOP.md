@@ -23,14 +23,77 @@ later. NVIDIA, AMD and Intel support must be tracked separately. Direct GPU ioct
 forwarding would expand the trust base and may require guest-side changes, so it
 is not the baseline. Avoid new kernel code until profiling identifies a need.
 
-## Desktop and audio
+## Desktop: Wayland SHM (alpha.4)
 
-Evaluate Sommelier or an equivalent Wayland proxy for surface forwarding and
-input. Preserve normal host compositing; no guest desktop is required. Do not
-bind a Unix socket into a VM and assume it works: host and guest kernels have
-separate socket namespaces. A forwarding transport or supported virtual device
-is necessary. PipeWire integration should use a scoped broker or virtio-snd;
-audio output and capture grants must be independent. No broker ships yet.
+The manual Waypipe bridge has been [demonstrated on KDE Plasma](results/cachyos-alpha3-desktop.md).
+Alpha.4 implements its automatic foreground launch using a private Unix socket
+and a bidirectional, non-TTY Podman stdio channel. The host Rust launcher
+connects Waypipe directly to Podman via the socket's file descriptors; the guest
+uses socat to connect those streams to its local Waypipe server. No network or
+host compositor socket mount is required. The guest application is passed as
+literal arguments to a fixed shell wrapper, and its stdout is sent to stderr so
+it cannot accidentally corrupt the transport. Container log storage is disabled
+for this mode to avoid recording the binary display stream.
+
+The host needs a running Wayland compositor and `waypipe` in PATH. On Arch:
+
+```sh
+sudo pacman -S --needed waypipe
+podman build -t localhost/veykern-wayland:dev -f examples/wayland/Containerfile examples/wayland
+```
+
+Run from the logged-in graphical user's terminal (no sudo):
+
+```sh
+veykern run --name demo --image localhost/veykern-wayland:dev \
+  --mode isolated --display wayland --ephemeral -- weston-simple-shm
+```
+
+For the previously tested local krun build, add `--runtime "$HOME/Dev/crun-veykern/krun"`
+before `--`. Or run `VEYKERN_RUNTIME="$HOME/Dev/crun-veykern/krun" ./scripts/smoke-wayland.sh`.
+The original manual test image can also be reused; no guest entrypoint changes
+are necessary. The image must contain `/bin/sh`, Waypipe, socat, mktemp, seq,
+chmod, sleep and the requested application. Use compatible Waypipe versions at
+both ends (`waypipe --version`). The CLI refuses `--tty`, `--detach`, native
+mode, omitted commands and `--gpu-flags` with this display mode. It is not a GPU
+presentation path; GPU flags are still available for headless workloads.
+
+The compositor is selected through `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`,
+not via desktop-specific APIs. KDE is the only manually validated compositor;
+GNOME, Hyprland, Sway, Niri, COSMIC and other Wayland sessions are candidates,
+not tested compatibility claims. X11-only hosts and remote/SSH sessions without
+access to an existing Wayland session are outside this prototype's scope.
+
+The host creates a mode-0700 session directory, waits up to five seconds for its
+Waypipe socket, and supervises the Waypipe and Podman children. On normal exit
+or handled errors it reaps its children and removes its session directory. If
+the bridge fails, it attempts to stop only the container identified by its
+private Podman CID file. `--ephemeral` requests automatic container removal;
+without it, stopped metadata is retained. The guest also removes its socket
+on orderly exit. A signal that terminates the launcher itself (including Ctrl-C
+or SIGKILL) can bypass Rust destructors; signal-safe cleanup and automatic stale
+session recovery are not implemented. If needed, use `veykern stop demo`, then
+`veykern remove demo` after inspection. Only remove a stale `veykern-*` runtime
+subdirectory after confirming the corresponding session is no longer active.
+
+Waypipe's `--oneshot` restricts the connection to one initial Wayland connection;
+applications that reopen connections may not work. `--no-gpu` blocks DMA-BUF
+protocols. It does **not** make Waypipe a security boundary: a client can still
+access compositor protocols exposed to ordinary applications. See
+[Waypipe's manual and security notes](https://man.archlinux.org/man/extra/waypipe/waypipe.1.en)
+and [our security model](SECURITY.md). Only use trusted demonstration images.
+No automatic clipboard filtering, screen-capture restriction, X11 forwarding,
+GPU buffer sharing, audio or sandboxed Waypipe process is provided yet.
+
+## Next: desktop services and GPU optimization
+
+Validate the CLI bridge, keyboard/mouse handling and cleanup on KDE first;
+then test other compositors, explicit clipboard policy and PipeWire output.
+Audio output and capture grants must be independent. Investigate accelerated
+presentation and the 95–101 FPS headless plateau with matched Mesa versions,
+frame latency distributions, fence and queue timings, and GPU-copy bandwidth.
+Do not infer a 10 ms VM overhead from the current vkmark results. GPU
+optimization precedes VR, which is deferred until the desktop path is usable.
 
 ## Steam and Proton
 

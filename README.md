@@ -2,7 +2,7 @@
 
 Isolated Application Runtime
 
-**Status:** 0.1.0-alpha.3 — development prototype. Not a security-certified product.
+**Status:** 0.1.0-alpha.4 — development prototype. Not a security-certified product.
 
 Veykern is a Linux application runtime designed to combine container-like
 workflows with an independent guest kernel. It delegates virtualization to
@@ -18,12 +18,15 @@ Maintainer: [DrapNard](https://github.com/DrapNard).
 - Explicit CPU/RAM sizing, optional network and read-only file exports.
 - Optional experimental virtio-GPU configuration via upstream krun annotations.
 - Command planning, host diagnostics, workload inspection and lifecycle control.
+- Experimental Wayland SHM display bridge (automatic CLI path; hardware test pending).
 - A test suite, host smoke-test script, CI definition and architecture documentation.
 
 The `trusted` mode is reserved: it fails closed. Veykern does not supply or
 spoof TPM evidence, Secure Boot, platform identity, or anti-cheat checks.
-EAC compatibility, Steam/Proton integration, Wayland/audio forwarding, VR and
+EAC compatibility, Steam/Proton integration, audio forwarding, VR and
 hardware attestation are **not implemented or validated** by this release.
+A manual Wayland SHM prototype has been demonstrated on KDE; the automatic
+CLI path requires target testing. Waypipe is not a security boundary.
 The GPU option is an upstream configuration pass-through, not proof of working
 hardware acceleration. A separate guest kernel is not protection from a malicious
 host under ordinary KVM.
@@ -62,6 +65,21 @@ veykern run --name files --image docker.io/library/alpine:3.22 \
 Workloads persist after exit for inspection; `remove` deletes a stopped
 workload, not its shared host files. `--ephemeral` asks Podman to remove it
 on exit. `--detach` runs in the background. See `veykern help`.
+
+## Experimental Wayland display
+
+From an existing Wayland session, install Waypipe and build the demo image:
+
+```sh
+sudo pacman -S --needed waypipe
+podman build -t localhost/veykern-wayland:dev -f examples/wayland/Containerfile examples/wayland
+veykern run --name demo --image localhost/veykern-wayland:dev \
+  --display wayland --ephemeral -- weston-simple-shm
+```
+
+Use `--runtime /absolute/path/to/krun` for a trusted custom runtime. This is
+SHM-only and not yet a hardened proxy. See [desktop documentation](docs/DESKTOP.md)
+for requirements, limitations and cleanup.
 
 ## Documentation
 

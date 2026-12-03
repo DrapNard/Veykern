@@ -121,6 +121,8 @@ pub struct WorkloadSpec {
     pub network: bool,
     pub mounts: Vec<ReadOnlyMount>,
     pub gpu_flags: Option<u32>,
+    pub runtime: Option<PathBuf>,
+    pub wayland: bool,
     pub detach: bool,
     pub ephemeral: bool,
     pub tty: bool,
@@ -146,6 +148,19 @@ impl WorkloadSpec {
         }
         if self.gpu_flags == Some(0) {
             return Err("gpu-flags must be nonzero".into());
+        }
+        if let Some(path) = &self.runtime {
+            if self.mode != Mode::Isolated || !path.is_absolute() || path.to_str().is_none() {
+                return Err("runtime override requires an absolute UTF-8 path in isolated mode".into());
+            }
+        }
+        if self.wayland {
+            if self.mode != Mode::Isolated || self.detach || self.tty || self.command.is_empty() {
+                return Err("Wayland requires isolated mode, an explicit command, foreground execution and no tty".into());
+            }
+            if self.gpu_flags.is_some() {
+                return Err("Wayland SHM does not support gpu-flags in this release".into());
+            }
         }
         if self.detach && self.tty {
             return Err("detach and tty cannot be combined".into());

@@ -123,3 +123,29 @@ esac
         assert_eq!(output.status.code(), Some(2));
     }
 }
+
+#[test]
+fn desktop_plan_is_offline_and_keeps_guest_arguments_literal() {
+    let output = binary()
+        .args(["plan", "--name", "demo", "--image", "local/demo:dev", "--display", "wayland", "--runtime", "/home/user/krun", "--ephemeral", "--", "echo", "a; $(id)"])
+        .env("PATH", "/nonexistent")
+        .output().unwrap();
+    assert!(output.status.success());
+    let plan = String::from_utf8(output.stdout).unwrap();
+    for value in ["\"display\":\"wayland\"", "--runtime=/home/user/krun", "--network=none", "--read-only", "--interactive", "--log-driver=none", "--entrypoint=/bin/sh", "a; $(id)", "--no-gpu"] {
+        assert!(plan.contains(value), "missing {value}");
+    }
+    assert!(!plan.contains("--volume="));
+    assert!(!plan.contains("--tty"));
+}
+
+#[test]
+fn desktop_rejects_unsupported_combinations() {
+    for extra in [vec!["--mode", "native"], vec!["--detach"], vec!["--tty"], vec!["--gpu-flags", "962"], vec!["--runtime", "relative/krun"]] {
+        let output = binary().args(["plan", "--name", "demo", "--image", "alpine", "--display", "wayland"])
+            .args(extra).args(["--", "echo"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+    }
+    let output = binary().args(["plan", "--name", "demo", "--image", "alpine", "--display", "wayland"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}

@@ -37,7 +37,7 @@ path is canonicalized, but this is not race-free against an adversarial host
 user. Guests receive no automatic home, Steam credentials, TPM, raw physical
 GPU device, host agent socket, or entire session runtime directory.
 
-## Desktop service design (future)
+## Desktop service design (experimental)
 
 Adopt the Qubes qrexec principle of narrow, policy-controlled services rather
 than transplanting Xen-specific code. Authenticate each request to the owning
@@ -45,6 +45,18 @@ workload; allow only specific operations; bound sizes, rates and lifetimes.
 Treat file descriptors, shared GPU memory, display events and audio capture as
 capabilities. Direct compositor or session socket exposure can weaken isolation.
 Broker failures must deny the request rather than fall back to unrestricted access.
+
+Alpha.4 adds an opt-in Waypipe SHM proxy. It forwards Wayland protocol traffic
+and is **not a security boundary**. A malicious guest can exercise host-side
+Waypipe parsing and compositor protocols available to ordinary clients, possibly
+including clipboard, screen capture or session controls. `--no-gpu` disables
+GPU buffer protocols, not all privileged protocols. Do not use this path for
+untrusted workloads or sensitive desktop sessions. A private socket, no direct
+compositor socket mount, and no network are useful transport constraints but do
+not provide protocol authorization. Clipboard filtering, process confinement,
+resource limits and signal-safe cleanup remain future work. The runtime override
+is explicit and user-selected: it must point to a trusted local krun executable.
+See [desktop documentation](DESKTOP.md).
 
 ## Anti-cheat and relying parties
 

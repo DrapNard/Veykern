@@ -23,6 +23,8 @@ Options:
   --network                       Opt in to runtime networking
   --mount-ro HOST:GUEST            Export a selected file/directory read-only
   --gpu-flags N                   Experimental krun GPU flags (decimal)
+  --runtime PATH                  Explicit absolute isolated runtime override
+  --display none|wayland          Default: none; experimental Wayland SHM
   --detach                        Start in background
   --ephemeral                     Remove after exit
   --tty                           Attach an interactive terminal
@@ -39,6 +41,8 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
     let mut network = false;
     let mut mounts = Vec::new();
     let mut gpu_flags = None;
+    let mut runtime_path = None;
+    let mut wayland = false;
     let mut detach = false;
     let mut ephemeral = false;
     let mut tty = false;
@@ -64,6 +68,12 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--detach" => detach = true,
             "--ephemeral" => ephemeral = true,
             "--tty" => tty = true,
+            "--runtime" => runtime_path = Some(PathBuf::from(value()?)),
+            "--display" => wayland = match value()? {
+                "none" => false,
+                "wayland" => true,
+                _ => return Err("display must be none or wayland".into()),
+            },
             "--gpu-flags" => gpu_flags = Some(value()?.parse().map_err(|_| "GPU flags must be a decimal u32")?),
             "--mount-ro" => {
                 let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is not set")?;
@@ -74,7 +84,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
     }
     let spec = WorkloadSpec {
         name: name.ok_or("--name is required")?, image: image.ok_or("--image is required")?,
-        mode, cpus, ram_mib, network, mounts, gpu_flags, detach, ephemeral, tty, command,
+        mode, cpus, ram_mib, network, mounts, gpu_flags, runtime: runtime_path, wayland, detach, ephemeral, tty, command,
     };
     spec.validate()?;
     Ok(spec)
@@ -107,7 +117,11 @@ fn dispatch(args: &[String]) -> Result<u8, Error> {
             }
             host::require_rootless().map_err(runtime)?;
             host::require_mode(spec.mode).map_err(runtime)?;
-            host::execute(&plan).map_err(runtime)
+            if spec.wayland {
+                crate::desktop::run(&plan).map_err(runtime)
+            } else {
+                host::execute(&plan).map_err(runtime)
+            }
         }
         "list" if rest.is_empty() => {
             host::require_rootless().map_err(runtime)?;

@@ -16,17 +16,20 @@ veykern version
 
 Options: `--mode isolated|native|trusted`, `--cpus N` (1–16), `--ram-mib N`
 (128–1048576), `--network`, `--mount-ro HOST:GUEST` (repeatable),
-`--gpu-flags N` (isolated only, experimental), `--detach`, `--ephemeral`,
+`--gpu-flags N` (isolated only, experimental), `--runtime PATH` (absolute isolated runtime override), `--display none|wayland` (experimental SHM), `--detach`, `--ephemeral`,
 `--tty`. Defaults: isolated, 2 CPUs, 2048 MiB, network disabled, foreground,
 persistent metadata, no GPU. TTY is incompatible with detach in this prototype.
 The workload name must be 1–48 lowercase ASCII letters, digits or hyphens,
 starting and ending with an alphanumeric character. Guest exports are restricted
 to `/mnt/...` or `/opt/veykern/...`. The image is one explicit OCI reference.
 The command after `--` is passed as separate arguments; omitted commands use the
-image default. No shell is constructed.
+image default for non-desktop workloads. The desktop path uses a fixed guest
+shell wrapper with separate literal application arguments, never interpolated shell code.
+Wayland requires an explicit command, isolated foreground mode, no TTY, and no
+GPU flags. See [desktop documentation](DESKTOP.md).
 
 `plan` prints a JSON object with an argument array and does not execute Podman.
-It can resolve and validate local mount paths. `doctor` reports diagnostics and
+It can resolve and validate local mount paths. Desktop plans include the display and transport metadata; a private runtime-generated CID file is added only when launching. `doctor` reports diagnostics and
 returns failure if essential local/rootless prerequisites are absent; optional
 KVM/GPU probes are informational. `run` propagates the process exit code. CLI or
 validation errors return 2; runtime prerequisites or launch errors return 1;

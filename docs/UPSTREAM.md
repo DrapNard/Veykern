@@ -17,6 +17,9 @@ installed and distributed independently by the user or distribution.
 | [Mesa Venus](https://docs.mesa3d.org/drivers/venus.html) | GPU protocol reference | Mesa primarily MIT; check component-specific terms |
 | [crosvm](https://github.com/google/crosvm) | Candidate VMM/backend | BSD-3-Clause; not linked |
 | [Sommelier](https://chromium.googlesource.com/chromiumos/platform2/+/HEAD/vm_tools/sommelier/) | Candidate Wayland proxy | Check component license before reuse |
+| [Waypipe](https://gitlab.freedesktop.org/mstoeckl/waypipe) | External Wayland proxy (host and guest) | Rust version GPL-3.0-or-later; protocol/dependency terms vary; [manual](https://man.archlinux.org/man/extra/waypipe/waypipe.1.en) |
+| [socat](http://www.dest-unreach.org/socat/) | Guest-side stream-to-Unix-socket adapter | GPL-2.0 family with applicable exceptions; verify exact package; separately installed |
+| [Weston](https://gitlab.freedesktop.org/wayland/weston) | Demo application package | MIT and component-specific terms; separately installed |
 | [PipeWire](https://pipewire.org/) | Candidate audio backend | MIT and component-specific terms |
 | [Xen](https://xenproject.org/) | Future trust architecture reference | GPL and component-specific licenses |
 | [Monado](https://monado.freedesktop.org/) | VR research reference | Check selected component and release |
