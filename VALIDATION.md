@@ -58,3 +58,10 @@ The automatic Rust display bridge is new; these earlier manual results do not
 validate it. Rust compiler, rustfmt, Clippy, Podman, KVM and real compositor tests
 remain unavailable in the authoring environment. Run `cargo fmt`, `scripts/check.sh`
 and `scripts/smoke-wayland.sh` on the target machine.
+
+Authoring checks passed: six existing Vulkan parser cases, shell syntax for
+all scripts and the embedded guest shell, Cargo TOML parsing, relative
+Markdown links, and a real socat binary-stream round trip with a mock Waypipe
+peer (`python3 scripts/test-wayland-guest.py`). The latter confirmed literal
+arguments including shell metacharacters, bidirectional binary data, stderr
+separation and exit status 42. The host Rust bridge and real VM remain untested.

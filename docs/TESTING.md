@@ -65,3 +65,7 @@ with a deliberately invalid application and confirm failure without a fallback.
 The unit tests cover private directory cleanup and binary stream round-trip;
 CLI tests cover offline plan generation, literal argument preservation and
 unsupported combinations. These are not compositor or isolation tests.
+
+An additional local transport test uses Python 3 and real socat with a mock
+Waypipe peer: `python3 scripts/test-wayland-guest.py`. It exercises the exact
+embedded guest shell, not the host Rust launcher or actual Wayland protocol.

@@ -13,6 +13,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: bash scripts/test-vulkan-parser.sh
+      - run: sudo apt-get update && sudo apt-get install -y socat
+      - run: python3 scripts/test-wayland-guest.py
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
