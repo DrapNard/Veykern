@@ -2,7 +2,7 @@
 
 Isolated Application Runtime
 
-**Status:** 0.1.0-alpha.2 — development prototype. Not a security-certified product.
+**Status:** 0.1.0-alpha.3 — development prototype. Not a security-certified product.
 
 Veykern is a Linux application runtime designed to combine container-like
 workflows with an independent guest kernel. It delegates virtualization to

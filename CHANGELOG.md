@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.3 — GPU synchronization
+
+- Default the experimental Venus diagnostic to flags 962.
+- Bound the diagnostic runtime and stream output.
+- Record maintainer-reported NVIDIA and queue synchronization evidence.
+- Full rendering and attestation remain unverified.
+
 ## 0.1.0-alpha.2 — Vulkan validation milestone
 
 - Record maintainer-reported native and isolated smoke tests and raw timings.
