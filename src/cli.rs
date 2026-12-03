@@ -57,7 +57,11 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
         if argument != "--mount-ro" && !seen.insert(argument.as_str()) {
             return Err(format!("duplicate option: {argument}"));
         }
-        let mut value = || it.next().map(String::as_str).ok_or_else(|| format!("missing value for {argument}"));
+        let mut value = || {
+            it.next()
+                .map(String::as_str)
+                .ok_or_else(|| format!("missing value for {argument}"))
+        };
         match argument.as_str() {
             "--name" => name = Some(WorkloadName::parse(value()?)?),
             "--image" => image = Some(value()?.to_owned()),
@@ -69,22 +73,48 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--ephemeral" => ephemeral = true,
             "--tty" => tty = true,
             "--runtime" => runtime_path = Some(PathBuf::from(value()?)),
-            "--display" => wayland = match value()? {
-                "none" => false,
-                "wayland" => true,
-                _ => return Err("display must be none or wayland".into()),
-            },
-            "--gpu-flags" => gpu_flags = Some(value()?.parse().map_err(|_| "GPU flags must be a decimal u32")?),
+            "--display" => {
+                wayland = match value()? {
+                    "none" => false,
+                    "wayland" => true,
+                    _ => return Err("display must be none or wayland".into()),
+                }
+            }
+            "--gpu-flags" => {
+                gpu_flags = Some(
+                    value()?
+                        .parse()
+                        .map_err(|_| "GPU flags must be a decimal u32")?,
+                )
+            }
             "--mount-ro" => {
-                let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is not set")?;
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .ok_or("HOME is not set")?;
                 mounts.push(ReadOnlyMount::parse(value()?, &home)?);
             }
-            _ => return Err(format!("unknown option: {argument}; use -- before the guest command")),
+            _ => {
+                return Err(format!(
+                    "unknown option: {argument}; use -- before the guest command"
+                ))
+            }
         }
     }
     let spec = WorkloadSpec {
-        name: name.ok_or("--name is required")?, image: image.ok_or("--image is required")?,
-        mode, cpus, ram_mib, network, mounts, gpu_flags, runtime: runtime_path, wayland, detach, ephemeral, tty, command,
+        name: name.ok_or("--name is required")?,
+        image: image.ok_or("--image is required")?,
+        mode,
+        cpus,
+        ram_mib,
+        network,
+        mounts,
+        gpu_flags,
+        runtime: runtime_path,
+        wayland,
+        detach,
+        ephemeral,
+        tty,
+        command,
     };
     spec.validate()?;
     Ok(spec)
@@ -96,8 +126,12 @@ enum Error {
     Runtime(String),
 }
 
-fn usage(message: impl Into<String>) -> Error { Error::Usage(message.into()) }
-fn runtime(message: impl Into<String>) -> Error { Error::Runtime(message.into()) }
+fn usage(message: impl Into<String>) -> Error {
+    Error::Usage(message.into())
+}
+fn runtime(message: impl Into<String>) -> Error {
+    Error::Runtime(message.into())
+}
 
 fn dispatch(args: &[String]) -> Result<u8, Error> {
     let Some((verb, rest)) = args.split_first() else {
@@ -105,8 +139,14 @@ fn dispatch(args: &[String]) -> Result<u8, Error> {
         return Ok(0);
     };
     match verb.as_str() {
-        "help" | "--help" | "-h" if rest.is_empty() => { print!("{HELP}"); Ok(0) }
-        "version" | "--version" if rest.is_empty() => { println!("veykern {}", env!("CARGO_PKG_VERSION")); Ok(0) }
+        "help" | "--help" | "-h" if rest.is_empty() => {
+            print!("{HELP}");
+            Ok(0)
+        }
+        "version" | "--version" if rest.is_empty() => {
+            println!("veykern {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
         "doctor" if rest.is_empty() => Ok(host::doctor()),
         "plan" | "run" => {
             let spec = parse_spec(rest).map_err(usage)?;
@@ -144,15 +184,27 @@ fn dispatch(args: &[String]) -> Result<u8, Error> {
 }
 
 pub fn main_entry() -> u8 {
-    let args = std::env::args_os().skip(1).map(|arg| arg.into_string()).collect::<Result<Vec<_>, _>>();
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<_>, _>>();
     let args = match args {
         Ok(args) => args,
-        Err(_) => { eprintln!("veykern: arguments must be UTF-8"); return 2; }
+        Err(_) => {
+            eprintln!("veykern: arguments must be UTF-8");
+            return 2;
+        }
     };
     match dispatch(&args) {
         Ok(code) => code,
-        Err(Error::Usage(message)) => { eprintln!("veykern: {message}"); 2 }
-        Err(Error::Runtime(message)) => { eprintln!("veykern: {message}"); 1 }
+        Err(Error::Usage(message)) => {
+            eprintln!("veykern: {message}");
+            2
+        }
+        Err(Error::Runtime(message)) => {
+            eprintln!("veykern: {message}");
+            1
+        }
     }
 }
 
@@ -160,11 +212,22 @@ pub fn main_entry() -> u8 {
 mod tests {
     use super::*;
 
-    fn strings(args: &[&str]) -> Vec<String> { args.iter().map(|s| (*s).into()).collect() }
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| (*s).into()).collect()
+    }
 
     #[test]
     fn defaults_and_delimiter() {
-        let spec = parse_spec(&strings(&["--name", "demo", "--image", "alpine", "--", "echo", "--network"])).unwrap();
+        let spec = parse_spec(&strings(&[
+            "--name",
+            "demo",
+            "--image",
+            "alpine",
+            "--",
+            "echo",
+            "--network",
+        ]))
+        .unwrap();
         assert_eq!(spec.mode, Mode::Isolated);
         assert!(!spec.network);
         assert_eq!(spec.command, strings(&["echo", "--network"]));
@@ -172,7 +235,12 @@ mod tests {
 
     #[test]
     fn duplicate_or_missing_options_are_errors() {
-        for args in [vec!["--name"], vec!["--name", "demo", "--name", "other"], vec!["--unknown"], vec!["--image", "alpine"]] {
+        for args in [
+            vec!["--name"],
+            vec!["--name", "demo", "--name", "other"],
+            vec!["--unknown"],
+            vec!["--image", "alpine"],
+        ] {
             assert!(parse_spec(&strings(&args)).is_err());
         }
     }

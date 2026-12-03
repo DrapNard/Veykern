@@ -15,20 +15,28 @@ fn command(plan: &Plan) -> Command {
 }
 
 fn capture(plan: &Plan) -> Result<Output, String> {
-    command(plan).output().map_err(|e| format!("cannot execute local Podman: {e}"))
+    command(plan)
+        .output()
+        .map_err(|e| format!("cannot execute local Podman: {e}"))
 }
 
 fn successful_text(plan: &Plan) -> Result<String, String> {
     let output = capture(plan)?;
     if !output.status.success() {
-        return Err(format!("Podman returned {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim()));
+        return Err(format!(
+            "Podman returned {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     String::from_utf8(output.stdout).map_err(|_| "Podman returned invalid UTF-8".into())
 }
 
 pub fn require_rootless() -> Result<(), String> {
     let result = successful_text(&Plan::local([
-        "info".into(), "--format".into(), "{{.Host.Security.Rootless}}".into(),
+        "info".into(),
+        "--format".into(),
+        "{{.Host.Security.Rootless}}".into(),
     ]))?;
     if result.trim() != "true" {
         return Err("Veykern requires local rootless Podman; do not use sudo".into());
@@ -44,7 +52,11 @@ pub fn require_owned(name: &WorkloadName) -> Result<(), String> {
 }
 
 fn kvm_access() -> io::Result<()> {
-    OpenOptions::new().read(true).write(true).open("/dev/kvm").map(|_| ())
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+        .map(|_| ())
 }
 
 pub fn require_mode(mode: Mode) -> Result<(), String> {
@@ -56,7 +68,9 @@ pub fn require_mode(mode: Mode) -> Result<(), String> {
 }
 
 pub fn execute(plan: &Plan) -> Result<u8, String> {
-    let status = command(plan).status().map_err(|e| format!("cannot execute local Podman: {e}"))?;
+    let status = command(plan)
+        .status()
+        .map_err(|e| format!("cannot execute local Podman: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
@@ -69,21 +83,34 @@ pub fn execute(plan: &Plan) -> Result<u8, String> {
 
 pub fn doctor() -> u8 {
     println!("Veykern host diagnostics (availability, not attestation)");
-    println!("Platform: {} / {}", std::env::consts::OS, std::env::consts::ARCH);
+    println!(
+        "Platform: {} / {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     let mut healthy = std::env::consts::OS == "linux";
     match successful_text(&Plan::local(["--version".into()])) {
         Ok(version) => println!("Podman: {}", version.trim()),
-        Err(error) => { eprintln!("Podman: {error}"); healthy = false; }
+        Err(error) => {
+            eprintln!("Podman: {error}");
+            healthy = false;
+        }
     }
     match require_rootless() {
         Ok(()) => println!("Rootless: yes"),
-        Err(error) => { eprintln!("Rootless: {error}"); healthy = false; }
+        Err(error) => {
+            eprintln!("Rootless: {error}");
+            healthy = false;
+        }
     }
     for runtime in ["crun", "krun"] {
         match Command::new(runtime).arg("--version").output() {
             Ok(output) if output.status.success() => {
                 let version = String::from_utf8_lossy(&output.stdout);
-                println!("{runtime}: {}", version.lines().next().unwrap_or("available"));
+                println!(
+                    "{runtime}: {}",
+                    version.lines().next().unwrap_or("available")
+                );
             }
             _ => println!("{runtime}: not found or unavailable"),
         }
@@ -92,14 +119,28 @@ pub fn doctor() -> u8 {
         Ok(()) => println!("KVM device: openable (not a VM boot test)"),
         Err(error) => println!("KVM device: unavailable ({error})"),
     }
-    println!("DRI directory: {} (not a GPU capability test)", Path::new("/dev/dri").is_dir());
+    println!(
+        "DRI directory: {} (not a GPU capability test)",
+        Path::new("/dev/dri").is_dir()
+    );
     match Command::new("waypipe").arg("--version").output() {
         Ok(output) if output.status.success() => {
-            println!("Waypipe: {}", String::from_utf8_lossy(&output.stdout).trim());
+            println!(
+                "Waypipe: {}",
+                String::from_utf8_lossy(&output.stdout).trim()
+            );
         }
         _ => println!("Waypipe: not found or unavailable (optional desktop dependency)"),
     }
-    println!("Wayland session environment: {} (not a connection test)", std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("XDG_RUNTIME_DIR").is_some());
+    println!(
+        "Wayland session environment: {} (not a connection test)",
+        std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var_os("XDG_RUNTIME_DIR").is_some()
+    );
     println!("Trusted backend: unavailable");
-    if healthy { 0 } else { 1 }
+    if healthy {
+        0
+    } else {
+        1
+    }
 }

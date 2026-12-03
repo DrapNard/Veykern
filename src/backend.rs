@@ -14,14 +14,28 @@ impl Plan {
     pub fn local(arguments: impl IntoIterator<Item = String>) -> Self {
         let mut args = vec!["--remote=false".to_owned()];
         args.extend(arguments);
-        Self { args, wayland: false }
+        Self {
+            args,
+            wayland: false,
+        }
     }
 
     /// JSON string array for inspection. This is data, never shell syntax.
     pub fn json(&self) -> String {
-        let encoded = self.args.iter().map(|arg| json_string(arg)).collect::<Vec<_>>();
-        let display = if self.wayland { r#", "display":"wayland", "transport":"stdio-shm""# } else { "" };
-        format!("{{\"program\":\"podman\",\"args\":[{}]{display}}}", encoded.join(","))
+        let encoded = self
+            .args
+            .iter()
+            .map(|arg| json_string(arg))
+            .collect::<Vec<_>>();
+        let display = if self.wayland {
+            r#", "display":"wayland", "transport":"stdio-shm""#
+        } else {
+            ""
+        };
+        format!(
+            "{{\"program\":\"podman\",\"args\":[{}]{display}}}",
+            encoded.join(",")
+        )
     }
 }
 
@@ -49,7 +63,11 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         Mode::Isolated => "krun",
         Mode::Trusted => return Err("trusted backend unavailable".into()),
     };
-    let runtime = spec.runtime.as_deref().and_then(std::path::Path::to_str).unwrap_or(runtime);
+    let runtime = spec
+        .runtime
+        .as_deref()
+        .and_then(std::path::Path::to_str)
+        .unwrap_or(runtime);
     let mut args = vec![
         "run".into(),
         format!("--runtime={runtime}"),
@@ -89,12 +107,20 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         args.extend(["--interactive".into(), "--tty".into()]);
     }
     if spec.wayland {
-        args.extend(["--interactive".into(), "--log-driver=none".into(), "--entrypoint=/bin/sh".into()]);
+        args.extend([
+            "--interactive".into(),
+            "--log-driver=none".into(),
+            "--entrypoint=/bin/sh".into(),
+        ]);
     }
     args.push("--".into());
     args.push(spec.image.clone());
     if spec.wayland {
-        args.extend(["-ec".into(), crate::desktop::GUEST_BRIDGE.into(), "veykern-wayland".into()]);
+        args.extend([
+            "-ec".into(),
+            crate::desktop::GUEST_BRIDGE.into(),
+            "veykern-wayland".into(),
+        ]);
     }
     args.extend(spec.command.clone());
     let mut plan = Plan::local(args);
@@ -111,13 +137,20 @@ pub enum Operation {
 }
 
 pub fn list() -> Plan {
-    Plan::local(["ps".into(), "--all".into(), format!("--filter=label={OWNER_LABEL}=true")])
+    Plan::local([
+        "ps".into(),
+        "--all".into(),
+        format!("--filter=label={OWNER_LABEL}=true"),
+    ])
 }
 
 pub fn owner_check(name: &WorkloadName) -> Plan {
     Plan::local([
-        "container".into(), "inspect".into(), "--format".into(),
-        format!("{{{{ index .Config.Labels \"{OWNER_LABEL}\" }}}}"), name.container_name(),
+        "container".into(),
+        "inspect".into(),
+        "--format".into(),
+        format!("{{{{ index .Config.Labels \"{OWNER_LABEL}\" }}}}"),
+        name.container_name(),
     ])
 }
 
@@ -143,16 +176,34 @@ mod tests {
 
     fn spec(mode: Mode) -> WorkloadSpec {
         WorkloadSpec {
-            name: WorkloadName::parse("test").unwrap(), image: "alpine:3.22".into(),
-            mode, cpus: 2, ram_mib: 2048, network: false, mounts: vec![], gpu_flags: None, runtime: None, wayland: false,
-            detach: false, ephemeral: false, tty: false, command: vec!["echo".into(), "a; b".into()],
+            name: WorkloadName::parse("test").unwrap(),
+            image: "alpine:3.22".into(),
+            mode,
+            cpus: 2,
+            ram_mib: 2048,
+            network: false,
+            mounts: vec![],
+            gpu_flags: None,
+            runtime: None,
+            wayland: false,
+            detach: false,
+            ephemeral: false,
+            tty: false,
+            command: vec!["echo".into(), "a; b".into()],
         }
     }
 
     #[test]
     fn isolated_plan_never_falls_back() {
         let plan = launch(&spec(Mode::Isolated)).unwrap();
-        for arg in ["--runtime=krun", "--network=none", "--pull=never", "--read-only", "--annotation=krun.cpus=2", "--annotation=krun.ram_mib=2048"] {
+        for arg in [
+            "--runtime=krun",
+            "--network=none",
+            "--pull=never",
+            "--read-only",
+            "--annotation=krun.cpus=2",
+            "--annotation=krun.ram_mib=2048",
+        ] {
             assert!(plan.args.iter().any(|a| a == arg), "missing {arg}");
         }
         assert_eq!(plan.args.last().unwrap(), "a; b");
@@ -183,6 +234,9 @@ mod tests {
     #[test]
     fn json_does_not_inject_arguments() {
         let plan = Plan::local(["a\"b\n\\c\t".into()]);
-        assert_eq!(plan.json(), r#"{"program":"podman","args":["--remote=false","a\"b\n\\c\t"]}"#);
+        assert_eq!(
+            plan.json(),
+            r#"{"program":"podman","args":["--remote=false","a\"b\n\\c\t"]}"#
+        );
     }
 }

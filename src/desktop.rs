@@ -102,7 +102,14 @@ mod unix {
             return Err("XDG_RUNTIME_DIR must be a private directory".into());
         }
         let display = std::env::var_os("WAYLAND_DISPLAY").ok_or("WAYLAND_DISPLAY is not set")?;
-        if display.is_empty() || !root.join(display).metadata().map_err(describe)?.file_type().is_socket() {
+        if display.is_empty()
+            || !root
+                .join(display)
+                .metadata()
+                .map_err(describe)?
+                .file_type()
+                .is_socket()
+        {
             return Err("WAYLAND_DISPLAY does not identify a live Unix socket".into());
         }
         Ok(root)
@@ -116,7 +123,14 @@ mod unix {
             }
             match UnixStream::connect(socket) {
                 Ok(stream) => return Ok(stream),
-                Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) && Instant::now() < deadline => thread::sleep(POLL),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) && Instant::now() < deadline =>
+                {
+                    thread::sleep(POLL)
+                }
                 Err(error) => return Err(format!("cannot connect to Waypipe client: {error}")),
             }
         }
@@ -125,14 +139,20 @@ mod unix {
     fn attach(command: &mut Command, stream: UnixStream) -> io::Result<ManagedChild> {
         let input: OwnedFd = stream.try_clone()?.into();
         let output: OwnedFd = stream.into();
-        command.stdin(Stdio::from(input)).stdout(Stdio::from(output)).stderr(Stdio::inherit());
+        command
+            .stdin(Stdio::from(input))
+            .stdout(Stdio::from(output))
+            .stderr(Stdio::inherit());
         command.spawn().map(ManagedChild)
     }
 
     fn status_code(status: ExitStatus) -> u8 {
         use std::os::unix::process::ExitStatusExt;
-        status.code().or_else(|| status.signal().map(|signal| 128 + signal))
-            .unwrap_or(1).clamp(0, 255) as u8
+        status
+            .code()
+            .or_else(|| status.signal().map(|signal| 128 + signal))
+            .unwrap_or(1)
+            .clamp(0, 255) as u8
     }
 
     fn wait_until(child: &mut ManagedChild, duration: Duration) -> io::Result<Option<ExitStatus>> {
@@ -150,7 +170,9 @@ mod unix {
 
     // Only the ID created by this invocation is eligible for forced cleanup.
     fn stop_container(cidfile: &Path) {
-        let Ok(id) = fs::read_to_string(cidfile) else { return; };
+        let Ok(id) = fs::read_to_string(cidfile) else {
+            return;
+        };
         let id = id.trim();
         if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             eprintln!("veykern: invalid container ID; skipping forced cleanup");
@@ -158,11 +180,14 @@ mod unix {
         }
         let command = Command::new("podman")
             .args(["--remote=false", "stop", "--ignore", "--time=2", id])
-            .stdin(Stdio::null()).stdout(Stdio::null()).spawn();
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn();
         match command {
             Ok(child) => {
                 let mut child = ManagedChild(child);
-                if !matches!(wait_until(&mut child, SHUTDOWN), Ok(Some(status)) if status.success()) {
+                if !matches!(wait_until(&mut child, SHUTDOWN), Ok(Some(status)) if status.success())
+                {
                     eprintln!("veykern: container cleanup failed; inspect the workload manually");
                 }
             }
@@ -174,7 +199,9 @@ mod unix {
         loop {
             if let Some(status) = guest.0.try_wait().map_err(describe)? {
                 let peer = wait_until(client, SHUTDOWN).map_err(describe)?;
-                if !status.success() { return Ok(status_code(status)); }
+                if !status.success() {
+                    return Ok(status_code(status));
+                }
                 return match peer {
                     Some(peer) => Ok(status_code(peer)),
                     None => Err("Waypipe client did not exit after guest shutdown".into()),
@@ -185,7 +212,9 @@ mod unix {
                 return match status {
                     Some(status) if !status.success() => Ok(status_code(status)),
                     Some(_) => Ok(status_code(peer)),
-                    None => Err(format!("Waypipe client exited ({peer}) but guest did not stop")),
+                    None => Err(format!(
+                        "Waypipe client exited ({peer}) but guest did not stop"
+                    )),
                 };
             }
             thread::sleep(POLL);
@@ -199,15 +228,23 @@ mod unix {
         let cidfile = session.0.join("container.id");
         let child = Command::new("waypipe")
             .args(["--no-gpu", "--oneshot", "-s"])
-            .arg(&socket).arg("client")
+            .arg(&socket)
+            .arg("client")
             .env_remove("WAYLAND_SOCKET")
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit())
-            .spawn().map_err(|error| format!("cannot launch Waypipe client: {error}"))?;
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|error| format!("cannot launch Waypipe client: {error}"))?;
         let mut client = ManagedChild(child);
         let stream = connect(&socket, &mut client)?;
         let mut command = Command::new("podman");
         // Insert the runtime-generated CID file after the `run` subcommand.
-        command.args(&plan.args[..2]).arg("--cidfile").arg(&cidfile).args(&plan.args[2..]);
+        command
+            .args(&plan.args[..2])
+            .arg("--cidfile")
+            .arg(&cidfile)
+            .args(&plan.args[2..]);
         let mut guest = attach(&mut command, stream).map_err(describe)?;
         drop(command); // close the parent's duplicate socket descriptors
         let result = supervise(&mut client, &mut guest);
@@ -247,7 +284,10 @@ mod unix {
             let mut echoed = Vec::new();
             peer.read_to_end(&mut echoed).unwrap();
             assert_eq!(echoed, bytes);
-            assert_eq!(status_code(wait_until(&mut child, STARTUP).unwrap().unwrap()), 42);
+            assert_eq!(
+                status_code(wait_until(&mut child, STARTUP).unwrap().unwrap()),
+                42
+            );
         }
     }
 }

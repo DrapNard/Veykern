@@ -41,7 +41,9 @@ impl WorkloadName {
             && bytes.len() <= 48
             && bytes[0].is_ascii_alphanumeric()
             && bytes[bytes.len() - 1].is_ascii_alphanumeric()
-            && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-');
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-');
         if !valid {
             return Err("name must contain 1–48 lowercase ASCII letters, digits or hyphens; start and end with a letter or digit".into());
         }
@@ -70,36 +72,63 @@ impl ReadOnlyMount {
         }
         // Reject normalization tricks, duplicate slashes and reserved guest paths.
         if !(target.starts_with("/mnt/") || target.starts_with("/opt/veykern/"))
-            || target.split('/').skip(1).any(|p| p.is_empty() || p == "." || p == "..")
+            || target
+                .split('/')
+                .skip(1)
+                .any(|p| p.is_empty() || p == "." || p == "..")
         {
             return Err("mount target must be a canonical path below /mnt or /opt/veykern".into());
         }
-        let home = home.canonicalize().map_err(|e| format!("cannot resolve HOME: {e}"))?;
+        let home = home
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve HOME: {e}"))?;
         let source = Path::new(source);
         if !source.is_absolute() {
             return Err("mount source must be absolute".into());
         }
-        let source = source.canonicalize().map_err(|e| format!("cannot resolve mount source: {e}"))?;
-        let relative = source.strip_prefix(&home).map_err(|_| "mount source must be below HOME")?;
+        let source = source
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve mount source: {e}"))?;
+        let relative = source
+            .strip_prefix(&home)
+            .map_err(|_| "mount source must be below HOME")?;
         if relative.as_os_str().is_empty() {
             return Err("exporting the entire home directory is forbidden".into());
         }
-        let private = [".ssh", ".gnupg", ".aws", ".config", ".local", ".kube", ".password-store"];
+        let private = [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".config",
+            ".local",
+            ".kube",
+            ".password-store",
+        ];
         if relative.components().any(|c| match c {
             Component::Normal(name) => private.iter().any(|p| name == std::ffi::OsStr::new(p)),
             _ => true,
         }) {
-            return Err("mount source is inside a restricted credential or configuration directory".into());
+            return Err(
+                "mount source is inside a restricted credential or configuration directory".into(),
+            );
         }
         let source_text = source.to_str().ok_or("mount path must be UTF-8")?;
-        if source_text.contains(':') || source_text.contains(',') || source_text.chars().any(char::is_control) {
+        if source_text.contains(':')
+            || source_text.contains(',')
+            || source_text.chars().any(char::is_control)
+        {
             return Err("resolved mount source contains an unsupported delimiter".into());
         }
-        let metadata = source.metadata().map_err(|e| format!("mount source metadata: {e}"))?;
+        let metadata = source
+            .metadata()
+            .map_err(|e| format!("mount source metadata: {e}"))?;
         if !(metadata.is_file() || metadata.is_dir()) {
             return Err("only regular files and directories can be exported".into());
         }
-        Ok(Self { source, target: target.to_owned() })
+        Ok(Self {
+            source,
+            target: target.to_owned(),
+        })
     }
 
     pub fn volume_argument(&self) -> String {
@@ -132,9 +161,18 @@ pub struct WorkloadSpec {
 impl WorkloadSpec {
     pub fn validate(&self) -> Result<(), String> {
         if self.mode == Mode::Trusted {
-            return Err("trusted mode is unavailable: no independently attested backend is implemented".into());
+            return Err(
+                "trusted mode is unavailable: no independently attested backend is implemented"
+                    .into(),
+            );
         }
-        if self.image.is_empty() || self.image.starts_with('-') || self.image.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        if self.image.is_empty()
+            || self.image.starts_with('-')
+            || self
+                .image
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
             return Err("image must be an explicit, non-option OCI reference".into());
         }
         if !(1..=16).contains(&self.cpus) {
@@ -151,7 +189,9 @@ impl WorkloadSpec {
         }
         if let Some(path) = &self.runtime {
             if self.mode != Mode::Isolated || !path.is_absolute() || path.to_str().is_none() {
-                return Err("runtime override requires an absolute UTF-8 path in isolated mode".into());
+                return Err(
+                    "runtime override requires an absolute UTF-8 path in isolated mode".into(),
+                );
             }
         }
         if self.wayland {
@@ -190,7 +230,10 @@ mod tests {
         for name in ["", "-x", "x-", "../x", "X", "a b", "a/b"] {
             assert!(WorkloadName::parse(name).is_err(), "accepted {name}");
         }
-        assert_eq!(WorkloadName::parse("game-1").unwrap().container_name(), "veykern-game-1");
+        assert_eq!(
+            WorkloadName::parse("game-1").unwrap().container_name(),
+            "veykern-game-1"
+        );
     }
 
     #[test]
