@@ -76,3 +76,10 @@ Maintainer reports direct Firefox over VSOCK works with crun commit 1a34fb42.
 Desktop services smoke test passed persistence and positive/negative HTTPS.
 Automated CLI transport and concurrent sessions still require target validation.
 The guest wrapper mock is not a real Waypipe/VSOCK test.
+
+### Audio preview
+
+The maintainer validated manual playback using `krun.veykern_audio=1` and
+PulseAudio system mode. This automated implementation uses a guest user-mode
+server with private state instead; real krun playback, offline playback,
+concurrent sessions and long-running clock stability remain to be tested.

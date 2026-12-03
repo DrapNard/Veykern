@@ -47,6 +47,7 @@ impl PulseEndpoint {
 #[derive(Debug, Clone, Default)]
 pub struct Services {
     pub persist: bool,
+    pub playback: bool,
     pub audio: Option<PulseEndpoint>,
     pub audio_cookie: Option<String>,
 }

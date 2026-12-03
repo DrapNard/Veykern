@@ -53,3 +53,9 @@ manager can optionally use systemd user units once lifecycle semantics are stabl
 ## Desktop services extension
 
 `--persist`, `--audio-server tcp:HOST:PORT`, `--audio-cookie GUEST_PATH`, and `data list|inspect|remove` are documented in [desktop services](SERVICES.md). Explicit networking now requests `private`; no network remains `none`.
+
+`--audio` opts into playback-only VSOCK audio (requires Wayland VSOCK, explicit
+patched runtime, ephemeral execution, and the audio guest helper). It is
+mutually exclusive with `--audio-server` and `--audio-cookie`. Networking is
+not required. `--cpus` and `--ram-mib` still set the existing VM annotations;
+the host CPU quota is unchanged. No application-specific resource handling.

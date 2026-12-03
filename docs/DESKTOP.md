@@ -155,3 +155,22 @@ setup, generic port mappings and playback/capture permissions remain future work
 
 References: https://manpages.debian.org/unstable/waypipe/waypipe.1.en.html
 and https://github.com/libkrun/libkrun/blob/main/docs/security-model.md
+
+## Playback-only VSOCK audio preview
+
+`--audio` requires `--display wayland-vsock`, an explicit patched runtime and
+`--ephemeral`. Build `examples/audio/Containerfile` and use the audio image.
+The runtime must support `krun.veykern_audio=1` (guest port 41001 to the private
+`audio.sock`). The host Rust listener accepts one PCM connection and feeds it to
+`pw-cat` (PipeWire) at 48 kHz, stereo, signed 16-bit. No host PulseAudio or
+PipeWire socket, no IP networking, no host microphone or capture source is
+exported. The guest virtual sink monitor contains guest audio only. The guest
+helper creates a private PulseAudio server and a per-boot D-Bus identity; both
+machine-id paths in the image link to a file in writable guest `/run`.
+The playback server uses guest user mode rather than the manual system-mode
+prototype, to avoid granting extra capabilities. Root-in-guest operation is
+experimental. No clock drift compensation, reconnect, or real-time scheduling
+guarantee. Normal exit cleans owned processes; forced host termination is not
+covered. The runtime patch is a prerequisite, not detected by attestation.
+CPU and RAM settings continue to configure the VM; no application-specific
+resource management or application launcher integration is introduced.

@@ -1,0 +1,9 @@
+FROM localhost/veykern-desktop:dev
+RUN pacman -Syu --noconfirm --needed pulseaudio libpulse dbus socat bash \
+    && pacman -Scc --noconfirm \
+    && mkdir -p /var/lib/dbus \
+    && rm -f /etc/machine-id /var/lib/dbus/machine-id \
+    && ln -s /run/veykern-machine-id /etc/machine-id \
+    && ln -s /run/veykern-machine-id /var/lib/dbus/machine-id
+COPY veykern-audio-session /usr/local/bin/veykern-audio-session
+RUN chmod 0755 /usr/local/bin/veykern-audio-session

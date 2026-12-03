@@ -208,6 +208,14 @@ impl WorkloadSpec {
                 return Err("Wayland requires isolated mode, an explicit command, foreground execution and no tty".into());
             }
         }
+        if self.services.playback && !self.wayland_vsock {
+            return Err("--audio requires --display wayland-vsock".into());
+        }
+        if self.services.playback
+            && (self.services.audio.is_some() || self.services.audio_cookie.is_some())
+        {
+            return Err("--audio cannot be combined with --audio-server or --audio-cookie".into());
+        }
         self.services.validate(self.network, &self.mounts)?;
         if self.detach && self.tty {
             return Err("detach and tty cannot be combined".into());

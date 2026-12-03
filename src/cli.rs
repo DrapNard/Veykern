@@ -25,6 +25,7 @@ Options:
   --ram-mib N                     Default: 2048; minimum 128
   --network                       Opt in to a private runtime network
   --persist                       Dedicated persistent application home
+  --audio                         Opt-in VSOCK PCM playback (Wayland VSOCK only)
   --audio-server tcp:HOST:PORT     Explicit PulseAudio-compatible endpoint (requires network)
   --audio-cookie GUEST_PATH        Optional cookie from an explicit read-only file export
   --mount-ro HOST:GUEST            Export a selected file/directory read-only
@@ -78,6 +79,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--ram-mib" => ram_mib = value()?.parse().map_err(|_| "invalid RAM size")?,
             "--network" => network = true,
             "--persist" => services.persist = true,
+            "--audio" => services.playback = true,
             "--audio-server" => {
                 services.audio = Some(crate::services::PulseEndpoint::parse(value()?)?)
             }

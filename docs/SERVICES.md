@@ -50,7 +50,7 @@ native clients are not automatically redirected by `PULSE_SERVER`.
 
 For a previously provisioned endpoint, validate using `pactl info` or `paplay`
 from the desktop image. No particular host endpoint has been provisioned or
-validated by this change. A dedicated playback/capture broker is a future gate.
+validated by this change. For experimental playback-only VSOCK audio, see [desktop transport](DESKTOP.md). Capture remains a future gate.
 
 ## Browser smoke test
 

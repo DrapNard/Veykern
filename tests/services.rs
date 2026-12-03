@@ -152,3 +152,58 @@ esac
         }
     }
 }
+
+#[test]
+fn playback_requires_vsock_and_stays_offline() {
+    let result = plan(&[
+        "--display",
+        "wayland-vsock",
+        "--runtime",
+        "/tmp/krun",
+        "--ephemeral",
+        "--audio",
+        "--cpus",
+        "4",
+        "--ram-mib",
+        "4096",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = String::from_utf8(result.stdout).unwrap();
+    for value in [
+        "--annotation=krun.veykern_audio=1",
+        "--annotation=krun.veykern_wayland=1",
+        "--network=none",
+        "--annotation=krun.cpus=4",
+        "--annotation=krun.ram_mib=4096",
+        "veykern-audio-session",
+        "--read-only",
+        "--cap-drop=ALL",
+    ] {
+        assert!(text.contains(value), "missing {value}");
+    }
+    assert!(!text.contains("--env=PULSE_SERVER="));
+    assert!(!String::from_utf8(plan(&[]).stdout)
+        .unwrap()
+        .contains("krun.veykern_audio"));
+    assert_eq!(plan(&["--audio"]).status.code(), Some(2));
+    assert_eq!(
+        plan(&[
+            "--display",
+            "wayland-vsock",
+            "--runtime",
+            "/tmp/krun",
+            "--ephemeral",
+            "--audio",
+            "--network",
+            "--audio-server",
+            "tcp:audio.example:4713"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+}

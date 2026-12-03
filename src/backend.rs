@@ -9,6 +9,7 @@ pub struct Plan {
     pub args: Vec<String>,
     pub wayland: bool,
     pub wayland_vsock: bool,
+    pub audio_playback: bool,
 }
 
 impl Plan {
@@ -19,6 +20,7 @@ impl Plan {
             args,
             wayland: false,
             wayland_vsock: false,
+            audio_playback: false,
         }
     }
 
@@ -116,6 +118,9 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     if spec.tty {
         args.extend(["--interactive".into(), "--tty".into()]);
     }
+    if spec.services.playback {
+        args.push("--annotation=krun.veykern_audio=1".into());
+    }
     if spec.wayland_vsock {
         args.extend([
             "--annotation=krun.veykern_wayland=1".into(),
@@ -131,7 +136,9 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     args.push("--".into());
     args.push(spec.image.clone());
     if spec.wayland {
-        let bridge = if spec.wayland_vsock {
+        let bridge = if spec.services.playback {
+            crate::desktop::GUEST_AUDIO
+        } else if spec.wayland_vsock {
             crate::desktop::GUEST_VSOCK
         } else {
             crate::desktop::GUEST_BRIDGE
@@ -142,6 +149,7 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     let mut plan = Plan::local(args);
     plan.wayland = spec.wayland;
     plan.wayland_vsock = spec.wayland_vsock;
+    plan.audio_playback = spec.services.playback;
     Ok(plan)
 }
 

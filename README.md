@@ -23,8 +23,9 @@ Maintainer: [DrapNard](https://github.com/DrapNard).
 
 The `trusted` mode is reserved: it fails closed. Veykern does not supply or
 spoof TPM evidence, Secure Boot, platform identity, or anti-cheat checks.
-EAC compatibility, Steam/Proton integration, audio forwarding, VR and
-hardware attestation are **not implemented or validated** by this release.
+Application-specific integrations are outside the runtime scope. Playback-only
+VSOCK audio is experimental; capture, VR and hardware attestation are not
+implemented or validated.
 A manual Wayland SHM prototype has been demonstrated on KDE; the automatic
 CLI path requires target testing. Waypipe is not a security boundary.
 The GPU option is an upstream configuration pass-through, not proof of working
@@ -110,3 +111,11 @@ volume lifecycle, browser acceptance tests and upstream references.
 Apache-2.0 for original Veykern code. External dependencies retain their own
 licenses. No affiliation with Valve, Epic Games, Qubes OS or upstream projects
 is implied.
+
+### VSOCK playback preview
+
+Use `--display wayland-vsock --audio --ephemeral` with the patched krun runtime
+and the image built from `examples/audio/Containerfile`. CPU and RAM are
+configured at the VM level using `--cpus` and `--ram-mib`; applications are
+ordinary guest workloads, not specially integrated products. See [desktop
+transport](docs/DESKTOP.md) for limitations and setup.

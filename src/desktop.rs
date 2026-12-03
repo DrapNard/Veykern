@@ -43,6 +43,11 @@ trap 'exit 143' TERM
 waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern server -- "$@" </dev/null
 "#;
 
+/// Playback-only PCM from the guest. The guest image supplies the helper.
+pub const GUEST_AUDIO: &str = r#"
+exec /usr/local/bin/veykern-audio-session "$@"
+"#;
+
 #[cfg(not(unix))]
 pub fn run(_: &Plan) -> Result<u8, String> {
     Err("Wayland transport requires Unix domain sockets".into())
@@ -265,6 +270,89 @@ mod unix {
         }
     }
 
+    struct AudioBridge {
+        listener: Option<std::os::unix::net::UnixListener>,
+        playback: Option<ManagedChild>,
+        deadline: Instant,
+    }
+
+    impl AudioBridge {
+        fn bind(path: &Path) -> Result<Self, String> {
+            let listener = std::os::unix::net::UnixListener::bind(path).map_err(describe)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(describe)?;
+            listener.set_nonblocking(true).map_err(describe)?;
+            Ok(Self {
+                listener: Some(listener),
+                playback: None,
+                deadline: Instant::now() + Duration::from_secs(30),
+            })
+        }
+
+        fn tick(&mut self) -> Result<(), String> {
+            if let Some(player) = &mut self.playback {
+                if let Some(status) = player.0.try_wait().map_err(describe)? {
+                    if !status.success() {
+                        return Err(format!("audio playback exited: {status}"));
+                    }
+                }
+                return Ok(());
+            }
+            let listener = self.listener.as_ref().ok_or("audio listener missing")?;
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).map_err(describe)?;
+                    // Only input PCM is forwarded. No host audio protocol, capture or shell.
+                    let input: OwnedFd = stream.into();
+                    let player = Command::new("pw-cat")
+                        .args([
+                            "--playback",
+                            "--raw",
+                            "--rate=48000",
+                            "--channels=2",
+                            "--format=s16",
+                            "--latency=30ms",
+                            "-",
+                        ])
+                        .stdin(Stdio::from(input))
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::inherit())
+                        .spawn()
+                        .map_err(|error| format!("cannot launch pw-cat: {error}"))?;
+                    self.playback = Some(ManagedChild(player));
+                    self.listener = None;
+                    Ok(())
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && Instant::now() < self.deadline =>
+                {
+                    Ok(())
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    Err("guest audio connection timed out".into())
+                }
+                Err(error) => Err(format!("audio listener: {error}")),
+            }
+        }
+    }
+
+    fn supervise_audio(
+        client: &mut ManagedChild,
+        guest: &mut ManagedChild,
+        audio: &mut AudioBridge,
+    ) -> Result<u8, String> {
+        loop {
+            if let Some(status) = guest.0.try_wait().map_err(describe)? {
+                return Ok(status_code(status));
+            }
+            if let Some(status) = client.0.try_wait().map_err(describe)? {
+                return Err(format!("Waypipe client exited before guest: {status}"));
+            }
+            audio.tick()?;
+            thread::sleep(POLL);
+        }
+    }
+
     fn run_vsock(plan: &Plan) -> Result<u8, String> {
         let root = runtime_dir()?;
         let session = SessionDir::create(&root).map_err(describe)?;
@@ -290,6 +378,11 @@ mod unix {
                 .map_err(|error| format!("cannot launch Waypipe client: {error}"))?,
         );
         wait_socket(&socket, &mut client)?;
+        let mut audio = if plan.audio_playback {
+            Some(AudioBridge::bind(&session.0.join("audio.sock"))?)
+        } else {
+            None
+        };
         let mut guest = ManagedChild(
             Command::new("podman")
                 .args(&plan.args[..2])
@@ -303,7 +396,10 @@ mod unix {
                 .spawn()
                 .map_err(describe)?,
         );
-        let result = supervise_vsock(&mut client, &mut guest);
+        let result = match &mut audio {
+            Some(audio) => supervise_audio(&mut client, &mut guest, audio),
+            None => supervise_vsock(&mut client, &mut guest),
+        };
         if !matches!(&result, Ok(0)) || !matches!(guest.0.try_wait(), Ok(Some(_))) {
             stop_container(&cidfile);
         }
