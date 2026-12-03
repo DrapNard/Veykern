@@ -41,3 +41,11 @@ The maintainer's alpha.2 GPU investigation is recorded in
 [the CachyOS GPU results](docs/results/cachyos-alpha2-gpu.md). The successful
 minimal queue probe used a separately patched krun and flags 962. The updated
 smoke script and full Vulkan rendering have not been tested on the target.
+
+## Alpha.3 subsequent GPU workload evidence
+
+The maintainer reported full Venus device enumeration and vkpeak arithmetic and
+copy workloads through direct Podman with patched krun and flags 962. See
+[the benchmark evidence](docs/results/cachyos-alpha3-vkpeak.md) and raw CSV.
+The Veykern CLI runtime selection, repeated performance trials, graphics
+rendering and desktop presentation remain unvalidated.
