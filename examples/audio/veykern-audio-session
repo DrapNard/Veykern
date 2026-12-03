@@ -21,13 +21,18 @@ trap 'exit 143' TERM
 # The image links both standard machine-id paths to this guest-writable file.
 dbus-uuidgen --ensure=/run/veykern-machine-id
 socket="$XDG_RUNTIME_DIR/pulse.sock"
+modules=()
+mic_fifo="$XDG_RUNTIME_DIR/microphone.fifo"
+if [[ ${VEYKERN_MICROPHONE:-0} == 1 ]]; then
+    modules+=(-L "module-pipe-source file=$mic_fifo source_name=veykern-mic rate=48000 channels=1 format=s16le")
+fi
 # Per-VM user-mode server avoids a setuid transition with the dropped capabilities.
 # Only an in-guest virtual sink is loaded. Authentication is local to this VM.
 pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit=yes \
     --disallow-module-loading=yes --disable-shm=yes --use-pid-file=no \
     --log-target=stderr -n \
     -L "module-native-protocol-unix socket=$socket auth-anonymous=1" \
-    -L 'module-null-sink sink_name=veykern rate=48000 channels=2 format=s16le' &
+    -L 'module-null-sink sink_name=veykern rate=48000 channels=2 format=s16le' "${modules[@]}" &
 pulse_pid=$!
 children+=("$pulse_pid")
 export PULSE_SERVER="unix:$socket" PULSE_SINK=veykern
@@ -37,15 +42,24 @@ for i in {1..100}; do
     sleep 0.1
 done
 pactl info >/dev/null
-fifo="$XDG_RUNTIME_DIR/pcm.fifo"
-mkfifo -m 600 "$fifo"
-parec --device=veykern.monitor --raw --rate=48000 --channels=2 --format=s16le --latency-msec=20 >"$fifo" &
-record_pid=$!
-children+=("$record_pid")
-socat -u STDIN VSOCK-CONNECT:2:41001 <"$fifo" &
-relay_pid=$!
-children+=("$relay_pid")
-waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern \
+if [[ ${VEYKERN_PLAYBACK:-1} == 1 ]]; then
+    fifo="$XDG_RUNTIME_DIR/pcm.fifo"
+    mkfifo -m 600 "$fifo"
+    parec --device=veykern.monitor --raw --rate=48000 --channels=2 --format=s16le --latency-msec=20 >"$fifo" &
+    children+=("$!")
+    socat -u STDIN VSOCK-CONNECT:2:41001 <"$fifo" &
+    children+=("$!")
+fi
+if [[ ${VEYKERN_MICROPHONE:-0} == 1 ]]; then
+    test -p "$mic_fifo"
+    export PULSE_SOURCE=veykern-mic
+    pactl set-default-source veykern-mic
+    socat -u VSOCK-CONNECT:2:41002 STDOUT >"$mic_fifo" &
+    children+=("$!")
+fi
+x11=()
+if [[ ${VEYKERN_XWAYLAND:-0} == 1 ]]; then x11+=(--xwls); fi
+waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern "${x11[@]}" \
     server -- dbus-run-session -- "$@" </dev/null &
 app_pid=$!
 children+=("$app_pid")

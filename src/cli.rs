@@ -21,8 +21,15 @@ Usage:
 
 Options:
   --mode isolated|native|trusted   Default: isolated; trusted is unavailable
-  --cpus N                        Default: 2; range 1–16
-  --ram-mib N                     Default: 2048; minimum 128
+  --cpus N|auto                   Default: auto in isolated mode; max 16
+  --ram-mib N|auto                Default: auto in isolated mode; host capacity less reserve
+  --process-name NAME             Override inferred host VM name (max 15 ASCII bytes)
+  --host-exec PATH                Export and execute one host ELF; -- supplies its arguments
+  --host-bundle DIR               Optional read-only portable app directory below HOME or /opt
+  --mount-rw HOST:GUEST            Explicit writable data directory below HOME
+  --opengl                        Experimental Zink over Venus (requires GPU flags)
+  --xwayland                      Experimental guest Xwayland via Waypipe --xwls
+  --microphone                    Explicit default host input stream via VSOCK
   --network                       Opt in to a private runtime network
   --persist                       Dedicated persistent application home
   --audio                         Opt-in VSOCK PCM playback (Wayland VSOCK only)
@@ -43,8 +50,13 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
     let mut name = None;
     let mut image = None;
     let mut mode = Mode::Isolated;
-    let mut cpus = 2;
-    let mut ram_mib = 2048;
+    let mut cpus: Option<u8> = None;
+    let mut ram_mib: Option<u32> = None;
+    let mut process_name = None;
+    let mut host_exec = None;
+    let mut host_bundle = None;
+    let mut opengl = false;
+    let mut xwayland = false;
     let mut network = false;
     let mut services = crate::services::Services::default();
     let mut mounts = Vec::new();
@@ -63,7 +75,9 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             command.extend(it.cloned());
             break;
         }
-        if argument != "--mount-ro" && !seen.insert(argument.as_str()) {
+        if !matches!(argument.as_str(), "--mount-ro" | "--mount-rw")
+            && !seen.insert(argument.as_str())
+        {
             return Err(format!("duplicate option: {argument}"));
         }
         let mut value = || {
@@ -75,8 +89,34 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--name" => name = Some(WorkloadName::parse(value()?)?),
             "--image" => image = Some(value()?.to_owned()),
             "--mode" => mode = Mode::parse(value()?)?,
-            "--cpus" => cpus = value()?.parse().map_err(|_| "invalid CPU count")?,
-            "--ram-mib" => ram_mib = value()?.parse().map_err(|_| "invalid RAM size")?,
+            "--cpus" => {
+                let v = value()?;
+                cpus = if v == "auto" {
+                    None
+                } else {
+                    Some(v.parse().map_err(|_| "invalid CPU count")?)
+                };
+            }
+            "--ram-mib" => {
+                let v = value()?;
+                ram_mib = if v == "auto" {
+                    None
+                } else {
+                    Some(v.parse().map_err(|_| "invalid RAM size")?)
+                };
+            }
+            "--process-name" => {
+                let v = value()?;
+                if v.is_empty() {
+                    return Err("empty process name".into());
+                }
+                process_name = Some(v.to_owned());
+            }
+            "--host-exec" => host_exec = Some(PathBuf::from(value()?)),
+            "--host-bundle" => host_bundle = Some(PathBuf::from(value()?)),
+            "--opengl" => opengl = true,
+            "--xwayland" => xwayland = true,
+            "--microphone" => services.microphone = true,
             "--network" => network = true,
             "--persist" => services.persist = true,
             "--audio" => services.playback = true,
@@ -104,11 +144,16 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
                         .map_err(|_| "GPU flags must be a decimal u32")?,
                 )
             }
-            "--mount-ro" => {
+            "--mount-ro" | "--mount-rw" => {
                 let home = std::env::var_os("HOME")
                     .map(PathBuf::from)
                     .ok_or("HOME is not set")?;
-                mounts.push(ReadOnlyMount::parse(value()?, &home)?);
+                let raw = value()?;
+                mounts.push(if argument == "--mount-rw" {
+                    ReadOnlyMount::parse_rw(raw, &home)?
+                } else {
+                    ReadOnlyMount::parse(raw, &home)?
+                });
             }
             _ => {
                 return Err(format!(
@@ -117,16 +162,56 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             }
         }
     }
+    let host_exec_requested = host_exec.is_some();
+    if host_bundle.is_some() && !host_exec_requested {
+        return Err("--host-bundle requires --host-exec".into());
+    }
+    if let Some(path) = host_exec {
+        if mode != Mode::Isolated {
+            return Err("--host-exec requires isolated mode".into());
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or("HOME is not set")?;
+        let mount = ReadOnlyMount::host_executable(&path, &home)?;
+        let (mount, guest) = if let Some(bundle) = host_bundle {
+            mount.host_bundle(&bundle, &home)?
+        } else {
+            let guest = mount.target().to_owned();
+            (mount, guest)
+        };
+        command.insert(0, guest);
+        mounts.push(mount);
+    }
+    let cpu_quota = cpus.is_some() || mode == Mode::Native;
+    let cpus = cpus.unwrap_or_else(|| {
+        if mode == Mode::Native {
+            2
+        } else {
+            crate::resources::cpu_ceiling()
+        }
+    });
+    let ram_mib = match ram_mib {
+        Some(n) => n,
+        None if mode == Mode::Native => 2048,
+        None => crate::resources::ram_ceiling()?,
+    };
+    let process_name = process_name.unwrap_or_else(|| crate::identity::infer(&command, "veykern"));
     let spec = WorkloadSpec {
         name: name.ok_or("--name is required")?,
         image: image.ok_or("--image is required")?,
         mode,
         cpus,
+        cpu_quota,
         ram_mib,
         network,
         services,
         mounts,
         gpu_flags,
+        process_name,
+        opengl,
+        xwayland,
+        host_exec: host_exec_requested,
         runtime: runtime_path,
         wayland,
         wayland_vsock,

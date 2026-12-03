@@ -17,6 +17,7 @@ jobs:
       - run: python3 scripts/test-wayland-guest.py
       - run: python3 scripts/test-wayland-vsock-guest.py
       - run: python3 scripts/test-audio-guest.py
+      - run: python3 scripts/test-native-preview-guest.py
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

@@ -48,6 +48,7 @@ impl PulseEndpoint {
 pub struct Services {
     pub persist: bool,
     pub playback: bool,
+    pub microphone: bool,
     pub audio: Option<PulseEndpoint>,
     pub audio_cookie: Option<String>,
 }

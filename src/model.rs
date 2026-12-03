@@ -59,6 +59,7 @@ impl WorkloadName {
 pub struct ReadOnlyMount {
     source: PathBuf,
     target: String,
+    writable: bool,
 }
 
 impl ReadOnlyMount {
@@ -128,15 +129,155 @@ impl ReadOnlyMount {
         Ok(Self {
             source,
             target: target.to_owned(),
+            writable: false,
         })
     }
 
+    /// Explicit writable data directory. No whole-home or hidden path exports.
+    pub fn parse_rw(value: &str, home: &Path) -> Result<Self, String> {
+        let mut mount = Self::parse(value, home)?;
+        let home = home
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve HOME: {e}"))?;
+        let relative = mount
+            .source
+            .strip_prefix(home)
+            .map_err(|_| "mount must be below HOME")?;
+        if !mount.source.is_dir()
+            || relative
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            return Err(
+                "writable export must be a selected non-hidden directory below HOME".into(),
+            );
+        }
+        mount.writable = true;
+        Ok(mount)
+    }
+
+    /// A single explicitly selected executable, not the host root or libraries.
+    #[cfg(unix)]
+    pub fn host_executable(path: &Path, home: &Path) -> Result<Self, String> {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        if !path.is_absolute() {
+            return Err("--host-exec requires an absolute host executable path".into());
+        }
+        let source = path
+            .canonicalize()
+            .map_err(|e| format!("resolve host executable: {e}"))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid executable name")?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
+        {
+            return Err("unsupported executable filename".into());
+        }
+        let target = format!("/opt/veykern/host-app/{name}");
+        let text = source
+            .to_str()
+            .ok_or("host executable path must be UTF-8")?;
+        if text.contains(':') || text.contains(',') || text.chars().any(char::is_control) {
+            return Err("unsupported executable path".into());
+        }
+        let metadata = source
+            .metadata()
+            .map_err(|e| format!("executable metadata: {e}"))?;
+        if !metadata.is_file()
+            || metadata.permissions().mode() & 0o111 == 0
+            || metadata.permissions().mode() & 0o6000 != 0
+        {
+            return Err(
+                "host executable must be a regular executable without setuid/setgid bits".into(),
+            );
+        }
+        // Do not execute shell wrappers in this first preview. ELF interpreter and
+        // shared libraries must be present in the compatible guest filesystem.
+        let mut magic = [0; 4];
+        std::fs::File::open(&source)
+            .and_then(|mut f| f.read_exact(&mut magic))
+            .map_err(|e| format!("read executable: {e}"))?;
+        if &magic != b"\x7fELF" {
+            return Err("host execution preview supports ELF executables only".into());
+        }
+        if source.starts_with("/usr/bin")
+            || source.starts_with("/usr/local/bin")
+            || source.starts_with("/opt")
+        {
+            Ok(Self {
+                source,
+                target,
+                writable: false,
+            })
+        } else {
+            Self::parse(&format!("{text}:{target}"), home)
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub fn host_executable(_: &Path, _: &Path) -> Result<Self, String> {
+        Err("host executable exports require Unix".into())
+    }
+
+    /// Optional portable application tree; keep its relative resource layout.
+    pub fn host_bundle(self, directory: &Path, home: &Path) -> Result<(Self, String), String> {
+        if !directory.is_absolute() {
+            return Err("host bundle must be an absolute directory".into());
+        }
+        let source = directory
+            .canonicalize()
+            .map_err(|e| format!("resolve host bundle: {e}"))?;
+        if !source.is_dir() {
+            return Err("host bundle must be a directory".into());
+        }
+        let relative = self
+            .source
+            .strip_prefix(&source)
+            .map_err(|_| "host executable must be inside the selected bundle")?;
+        let relative = relative
+            .to_str()
+            .ok_or("host executable relative path must be UTF-8")?;
+        if relative.is_empty()
+            || relative.contains(':')
+            || relative.contains(',')
+            || relative.chars().any(char::is_control)
+        {
+            return Err("invalid bundle executable path".into());
+        }
+        let target = "/opt/veykern/host-app".to_owned();
+        let guest = format!("{target}/{relative}");
+        let text = source.to_str().ok_or("host bundle path must be UTF-8")?;
+        if text.contains(':') || text.contains(',') || text.chars().any(char::is_control) {
+            return Err("invalid bundle path".into());
+        }
+        let mount = if source.starts_with("/opt") && source != Path::new("/opt") {
+            Self {
+                source,
+                target,
+                writable: false,
+            }
+        } else {
+            Self::parse(&format!("{text}:{target}"), home)?
+        };
+        Ok((mount, guest))
+    }
+
     pub fn volume_argument(&self) -> String {
-        format!("{}:{}:ro", self.source.display(), self.target)
+        format!(
+            "{}:{}:{}",
+            self.source.display(),
+            self.target,
+            if self.writable { "rw" } else { "ro" }
+        )
     }
 
     pub(crate) fn is_regular_file(&self) -> bool {
-        self.source.is_file()
+        !self.writable && self.source.is_file()
     }
 
     pub fn target(&self) -> &str {
@@ -150,11 +291,16 @@ pub struct WorkloadSpec {
     pub image: String,
     pub mode: Mode,
     pub cpus: u8,
+    pub cpu_quota: bool,
     pub ram_mib: u32,
     pub network: bool,
     pub services: crate::services::Services,
     pub mounts: Vec<ReadOnlyMount>,
     pub gpu_flags: Option<u32>,
+    pub process_name: String,
+    pub opengl: bool,
+    pub xwayland: bool,
+    pub host_exec: bool,
     pub runtime: Option<PathBuf>,
     pub wayland: bool,
     pub wayland_vsock: bool,
@@ -215,6 +361,30 @@ impl WorkloadSpec {
             && (self.services.audio.is_some() || self.services.audio_cookie.is_some())
         {
             return Err("--audio cannot be combined with --audio-server or --audio-cookie".into());
+        }
+        if self.services.microphone && !self.wayland_vsock {
+            return Err("--microphone requires --display wayland-vsock".into());
+        }
+        if self.services.microphone && self.services.audio.is_some() {
+            return Err("--microphone cannot be combined with --audio-server".into());
+        }
+        if self.xwayland && !self.wayland_vsock {
+            return Err("--xwayland requires --display wayland-vsock".into());
+        }
+        if self.opengl && (!self.wayland_vsock || self.gpu_flags.is_none()) {
+            return Err("--opengl requires Wayland VSOCK and explicit --gpu-flags".into());
+        }
+        if !self.process_name.is_empty()
+            && (self.process_name.len() > 15
+                || !self
+                    .process_name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.'))
+        {
+            return Err(
+                "process name must be 1–15 ASCII letters, digits, dots, underscores or hyphens"
+                    .into(),
+            );
         }
         self.services.validate(self.network, &self.mounts)?;
         if self.detach && self.tty {

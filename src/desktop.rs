@@ -40,7 +40,11 @@ chmod 700 "$XDG_RUNTIME_DIR"
 trap 'rm -rf -- "$XDG_RUNTIME_DIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern server -- "$@" </dev/null
+if [ "${VEYKERN_XWAYLAND:-0}" = 1 ]; then
+    waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern --xwls server -- "$@" </dev/null
+else
+    waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern server -- "$@" </dev/null
+fi
 "#;
 
 /// Playback-only PCM from the guest. The guest image supplies the helper.
@@ -271,17 +275,19 @@ mod unix {
     }
 
     struct AudioBridge {
+        capture: bool,
         listener: Option<std::os::unix::net::UnixListener>,
         playback: Option<ManagedChild>,
         deadline: Instant,
     }
 
     impl AudioBridge {
-        fn bind(path: &Path) -> Result<Self, String> {
+        fn bind(path: &Path, capture: bool) -> Result<Self, String> {
             let listener = std::os::unix::net::UnixListener::bind(path).map_err(describe)?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(describe)?;
             listener.set_nonblocking(true).map_err(describe)?;
             Ok(Self {
+                capture,
                 listener: Some(listener),
                 playback: None,
                 deadline: Instant::now() + Duration::from_secs(30),
@@ -301,20 +307,37 @@ mod unix {
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false).map_err(describe)?;
-                    // Only input PCM is forwarded. No host audio protocol, capture or shell.
-                    let input: OwnedFd = stream.into();
-                    let player = Command::new("pw-cat")
-                        .args([
-                            "--playback",
-                            "--raw",
-                            "--rate=48000",
-                            "--channels=2",
-                            "--format=s16",
-                            "--latency=30ms",
-                            "-",
-                        ])
-                        .stdin(Stdio::from(input))
-                        .stdout(Stdio::null())
+                    // Only raw PCM crosses this endpoint. Capture is a separate explicit permission.
+                    let fd: OwnedFd = stream.into();
+                    let mut command = Command::new("pw-cat");
+                    if self.capture {
+                        command
+                            .args([
+                                "--record",
+                                "--raw",
+                                "--rate=48000",
+                                "--channels=1",
+                                "--format=s16",
+                                "--latency=30ms",
+                                "-",
+                            ])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::from(fd));
+                    } else {
+                        command
+                            .args([
+                                "--playback",
+                                "--raw",
+                                "--rate=48000",
+                                "--channels=2",
+                                "--format=s16",
+                                "--latency=30ms",
+                                "-",
+                            ])
+                            .stdin(Stdio::from(fd))
+                            .stdout(Stdio::null());
+                    }
+                    let player = command
                         .stderr(Stdio::inherit())
                         .spawn()
                         .map_err(|error| format!("cannot launch pw-cat: {error}"))?;
@@ -339,7 +362,7 @@ mod unix {
     fn supervise_audio(
         client: &mut ManagedChild,
         guest: &mut ManagedChild,
-        audio: &mut AudioBridge,
+        audio: &mut [AudioBridge],
     ) -> Result<u8, String> {
         loop {
             if let Some(status) = guest.0.try_wait().map_err(describe)? {
@@ -348,7 +371,9 @@ mod unix {
             if let Some(status) = client.0.try_wait().map_err(describe)? {
                 return Err(format!("Waypipe client exited before guest: {status}"));
             }
-            audio.tick()?;
+            for bridge in audio.iter_mut() {
+                bridge.tick()?;
+            }
             thread::sleep(POLL);
         }
     }
@@ -378,11 +403,13 @@ mod unix {
                 .map_err(|error| format!("cannot launch Waypipe client: {error}"))?,
         );
         wait_socket(&socket, &mut client)?;
-        let mut audio = if plan.audio_playback {
-            Some(AudioBridge::bind(&session.0.join("audio.sock"))?)
-        } else {
-            None
-        };
+        let mut audio = Vec::new();
+        if plan.audio_playback {
+            audio.push(AudioBridge::bind(&session.0.join("audio.sock"), false)?);
+        }
+        if plan.microphone {
+            audio.push(AudioBridge::bind(&session.0.join("microphone.sock"), true)?);
+        }
         let mut guest = ManagedChild(
             Command::new("podman")
                 .args(&plan.args[..2])
@@ -396,9 +423,10 @@ mod unix {
                 .spawn()
                 .map_err(describe)?,
         );
-        let result = match &mut audio {
-            Some(audio) => supervise_audio(&mut client, &mut guest, audio),
-            None => supervise_vsock(&mut client, &mut guest),
+        let result = if audio.is_empty() {
+            supervise_vsock(&mut client, &mut guest)
+        } else {
+            supervise_audio(&mut client, &mut guest, &mut audio)
         };
         if !matches!(&result, Ok(0)) || !matches!(guest.0.try_wait(), Ok(Some(_))) {
             stop_container(&cidfile);

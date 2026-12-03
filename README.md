@@ -119,3 +119,10 @@ and the image built from `examples/audio/Containerfile`. CPU and RAM are
 configured at the VM level using `--cpus` and `--ram-mib`; applications are
 ordinary guest workloads, not specially integrated products. See [desktop
 transport](docs/DESKTOP.md) for limitations and setup.
+
+### Native workload preview
+
+Omit `--cpus` and `--ram-mib` for host-derived VM boot ceilings. Optional
+`--mount-rw`, `--host-exec`, `--host-bundle`, `--opengl`, `--xwayland`, `--microphone` and
+`--process-name` are experimental, documented in [desktop transport](docs/DESKTOP.md).
+No application-specific integration or implicit host filesystem sharing.

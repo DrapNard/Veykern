@@ -1,5 +1,5 @@
 FROM localhost/veykern-desktop:dev
-RUN pacman -Syu --noconfirm --needed pulseaudio libpulse dbus socat bash \
+RUN pacman -Syu --noconfirm --needed pulseaudio libpulse dbus socat bash mesa mesa-utils xorg-xwayland xwayland-satellite xorg-xeyes \
     && pacman -Scc --noconfirm \
     && mkdir -p /var/lib/dbus \
     && rm -f /etc/machine-id /var/lib/dbus/machine-id \

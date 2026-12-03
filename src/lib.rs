@@ -5,5 +5,7 @@ pub mod backend;
 pub mod cli;
 pub mod desktop;
 pub mod host;
+pub mod identity;
 pub mod model;
+pub mod resources;
 pub mod services;

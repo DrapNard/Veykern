@@ -174,3 +174,57 @@ guarantee. Normal exit cleans owned processes; forced host termination is not
 covered. The runtime patch is a prerequisite, not detected by attestation.
 CPU and RAM settings continue to configure the VM; no application-specific
 resource management or application launcher integration is introduced.
+
+## Native workload preview (experimental)
+
+Isolated mode defaults to host-visible CPU capacity (capped at 16 vCPUs by
+crun/libkrun 1.x) without an additional Podman CPU quota, and host memory
+capacity less a 5% or 512 MiB reserve, respecting visible cgroup v2 limits.
+Explicit `--cpus N` and `--ram-mib N` remain available. Native mode retains
+its previous defaults. These are boot ceilings, not hotplug, exclusive CPU
+pinning, or memory guarantees. libkrun supports VirtIO balloon free-page
+reporting; the guest must negotiate it. Overcommit can cause host pressure
+or OOM; no global memory-pressure controller is provided.
+
+`--process-name` overrides the inferred 15-byte Linux comm label passed to the
+patched crun VM leader. Thread names and process grouping depend on the VMM
+and task manager. Guest PIDs do not become host PIDs.
+
+`--mount-rw HOST:GUEST` explicitly grants write access to one non-hidden
+subdirectory of HOME under guest /mnt or /opt/veykern. The existing read-only
+exports remain the default. Only share a dedicated directory containing data
+intended for the guest; directory descendants may contain sensitive data,
+and concurrent host modification is not prevented. No whole-home export,
+implicit host /usr mount, or host service sockets are provided.
+
+`--host-exec /absolute/path -- ARG...` exports one selected ELF executable
+read-only under /opt/veykern/host-app and runs it in the guest. The caller must
+supply a compatible guest ABI, interpreter, libraries and data. Shell wrappers,
+AppImage mounting, automatic dependency discovery, host PATH mirroring and
+full desktop application compatibility are not implemented. Optional
+`--host-bundle DIR` exports an explicitly selected portable application directory
+read-only, preserving its relative resource layout. The ELF must be inside it.
+No host code is executed to resolve dependencies. Existing explicit read-only mounts may
+provide application assets separately.
+
+`--opengl` selects experimental Zink over Venus with explicit GPU flags;
+`--xwayland` requests Waypipe's guest-side xwayland-satellite integration.
+The audio example image includes Mesa, Xwayland, satellite and diagnostic
+programs. A visible window does not prove hardware rendering; inspect glxinfo
+or eglinfo. The guest Vulkan WSI uses the SHM path.
+
+`--microphone` authorizes recording the host PipeWire default source for the
+entire foreground VM session, even without `--audio`. A separate VSOCK 41002
+mapping carries mono 48 kHz signed 16-bit PCM into a guest PulseAudio pipe
+source. No capture is created by default. The current preview has no device
+picker, in-app consent broker, clock drift compensation, reconnect, or
+on-demand capture; the host recorder starts when the guest connects. Close
+the VM to stop capture. Host PipeWire session policy remains in effect.
+
+References:
+- https://github.com/libkrun/libkrun (VirtIO devices, security model)
+- https://github.com/containers/crun/blob/main/src/libcrun/handlers/krun.c
+- https://docs.mesa3d.org/envvars.html
+- https://manpages.ubuntu.com/manpages/tenacious/man1/waypipe.1.html
+- https://wiki.freedesktop.org/Software/PulseAudio/Documentation/User/Modules/
+- https://man.archlinux.org/man/pw-cat.1.en

@@ -10,6 +10,7 @@ pub struct Plan {
     pub wayland: bool,
     pub wayland_vsock: bool,
     pub audio_playback: bool,
+    pub microphone: bool,
 }
 
 impl Plan {
@@ -21,6 +22,7 @@ impl Plan {
             wayland: false,
             wayland_vsock: false,
             audio_playback: false,
+            microphone: false,
         }
     }
 
@@ -85,8 +87,10 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         "--cap-drop=ALL".into(),
         "--security-opt=no-new-privileges".into(),
         "--image-volume=ignore".into(),
-        format!("--cpus={}", spec.cpus),
     ];
+    if spec.cpu_quota {
+        args.push(format!("--cpus={}", spec.cpus));
+    }
     args.push(
         if spec.network {
             "--network=private"
@@ -100,6 +104,12 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         args.push(format!("--memory={}m", spec.ram_mib));
     }
     if spec.mode == Mode::Isolated {
+        if !spec.process_name.is_empty() {
+            args.push(format!(
+                "--annotation=krun.veykern_process_name={}",
+                spec.process_name
+            ));
+        }
         args.push(format!("--annotation=krun.cpus={}", spec.cpus));
         args.push(format!("--annotation=krun.ram_mib={}", spec.ram_mib));
         if let Some(flags) = spec.gpu_flags {
@@ -122,6 +132,32 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         args.push("--annotation=krun.veykern_audio=1".into());
     }
     if spec.wayland_vsock {
+        args.push(format!(
+            "--env=VEYKERN_MICROPHONE={}",
+            u8::from(spec.services.microphone)
+        ));
+        args.push(format!(
+            "--env=VEYKERN_PLAYBACK={}",
+            u8::from(spec.services.playback)
+        ));
+        args.push(format!(
+            "--env=VEYKERN_XWAYLAND={}",
+            u8::from(spec.xwayland)
+        ));
+    }
+    if spec.services.microphone {
+        args.push("--annotation=krun.veykern_microphone=1".into());
+    }
+    if spec.opengl {
+        for env in [
+            "MESA_LOADER_DRIVER_OVERRIDE=zink",
+            "GALLIUM_DRIVER=zink",
+            "MESA_VK_WSI_DEBUG=sw",
+        ] {
+            args.push(format!("--env={env}"));
+        }
+    }
+    if spec.wayland_vsock {
         args.extend([
             "--annotation=krun.veykern_wayland=1".into(),
             "--entrypoint=/bin/sh".into(),
@@ -133,10 +169,13 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
             "--entrypoint=/bin/sh".into(),
         ]);
     }
+    if spec.host_exec && !spec.wayland {
+        args.push("--entrypoint=/bin/sh".into());
+    }
     args.push("--".into());
     args.push(spec.image.clone());
     if spec.wayland {
-        let bridge = if spec.services.playback {
+        let bridge = if spec.services.playback || spec.services.microphone {
             crate::desktop::GUEST_AUDIO
         } else if spec.wayland_vsock {
             crate::desktop::GUEST_VSOCK
@@ -145,11 +184,19 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
         };
         args.extend(["-ec".into(), bridge.into(), "veykern-wayland".into()]);
     }
+    if spec.host_exec && !spec.wayland {
+        args.extend([
+            "-ec".into(),
+            r#"exec "$@""#.into(),
+            "veykern-host-exec".into(),
+        ]);
+    }
     args.extend(spec.command.clone());
     let mut plan = Plan::local(args);
     plan.wayland = spec.wayland;
     plan.wayland_vsock = spec.wayland_vsock;
     plan.audio_playback = spec.services.playback;
+    plan.microphone = spec.services.microphone;
     Ok(plan)
 }
 
@@ -205,11 +252,16 @@ mod tests {
             image: "alpine:3.22".into(),
             mode,
             cpus: 2,
+            cpu_quota: true,
             ram_mib: 2048,
             network: false,
             services: crate::services::Services::default(),
             mounts: vec![],
             gpu_flags: None,
+            process_name: "test".into(),
+            opengl: false,
+            xwayland: false,
+            host_exec: false,
             runtime: None,
             wayland: false,
             wayland_vsock: false,

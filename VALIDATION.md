@@ -83,3 +83,12 @@ The maintainer validated manual playback using `krun.veykern_audio=1` and
 PulseAudio system mode. This automated implementation uses a guest user-mode
 server with private state instead; real krun playback, offline playback,
 concurrent sessions and long-running clock stability remain to be tested.
+
+### Native workload preview
+
+The maintainer validated automatic playback after replacing the invalid
+PulseAudio option with `--disable-shm=yes`. New host-derived resource policy,
+process naming, writable exports, host ELF exports, XWayland, Zink and
+microphone require real host validation. Mock tests cover literal argument
+forwarding, PCM directions and optional service policy; they do not prove
+VM isolation, graphics acceleration or host memory reclamation.
