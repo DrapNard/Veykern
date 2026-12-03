@@ -1,0 +1,23 @@
+run / mode                 n   submit p50  export p50    wait p50   total p50   total p95   total p99  (ms)
+native-1/queue_idle        100      0.0000      0.0000      0.0354      0.0354      0.0493      0.3216
+native-1/fence             100      0.0020      0.0000      0.0334      0.0357      0.0655      0.4588
+native-1/exportable_wait   100      0.0008      0.0000      0.0019      0.0027      0.0037      0.0042
+native-1/export_poll       100      0.0008      0.0009      0.0010      0.0027      0.0034      0.0126
+vtest-1/queue_idle        100      0.0000      0.0000      0.0323      0.0323      0.0501      0.0768
+vtest-1/fence             100      0.0067      0.0000      0.0242      0.0315      0.0533      0.1057
+vm-default-1/queue_idle        100      0.0000      0.0000      0.0901      0.0901      0.2202      0.6409
+vm-default-1/fence             100      0.0096      0.0000      0.0792      0.0898      0.1779      0.5905
+vm-default-1/exportable_wait   100      0.0096      0.0000      0.0788      0.0899      0.2147      0.5887
+vm-default-1/export_poll       100      0.0098      0.0037      0.0797      0.0934      0.2158      0.5060
+vm-no_timeline_sync-1/queue_idle        100      0.0000      0.0000      0.0768      0.0768      0.1084      0.4631
+vm-no_timeline_sync-1/fence             100      0.0118      0.0000      0.0680      0.0808      0.1519      0.2521
+vm-no_timeline_sync-1/exportable_wait   100      0.0116      0.0000      0.0634      0.0760      0.1242      0.2604
+vm-no_timeline_sync-1/export_poll       100      0.0114      0.0027      0.0670      0.0809      0.1440      0.2583
+vm-no_async_queue_submit-1/queue_idle        100      0.0000      0.0000      0.0938      0.0938      0.2490      0.5547
+vm-no_async_queue_submit-1/fence             100      0.0094      0.0000      0.0795      0.0882      0.2074      0.3418
+vm-no_async_queue_submit-1/exportable_wait   100      0.0086      0.0000      0.0757      0.0850      0.1352      0.5653
+vm-no_async_queue_submit-1/export_poll       100      0.0100      0.0035      0.0797      0.0925      0.1570      0.3663
+wsi-default-1: vkmark exit 0 (see .txt)
+wsi-no_timeline_sync-1: vkmark exit 0 (see .txt)
+wsi-no_async_present-1: vkmark exit 0 (see .txt)
+wsi-fifo-1: vkmark exit 0 (see .txt)
