@@ -126,3 +126,7 @@ Omit `--cpus` and `--ram-mib` for host-derived VM boot ceilings. Optional
 `--mount-rw`, `--host-exec`, `--host-bundle`, `--opengl`, `--xwayland`, `--microphone` and
 `--process-name` are experimental, documented in [desktop transport](docs/DESKTOP.md).
 No application-specific integration or implicit host filesystem sharing.
+
+## Global launcher preview
+
+Use `veykern PROGRAM`, `veykern -- PROGRAM ARG...`, and `veykern app-plan PROGRAM`. See [global application launcher and permission preview](docs/GLOBAL-LAUNCHER.md) for setup, security boundaries, compatibility and on-demand file import.

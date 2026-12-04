@@ -145,6 +145,9 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
             u8::from(spec.xwayland)
         ));
     }
+    if spec.file_portal {
+        args.push("--annotation=krun.veykern_file_portal=1".into());
+    }
     if spec.services.microphone {
         args.push("--annotation=krun.veykern_microphone=1".into());
     }
@@ -261,6 +264,7 @@ mod tests {
             process_name: "test".into(),
             opengl: false,
             xwayland: false,
+            file_portal: false,
             host_exec: false,
             runtime: None,
             wayland: false,

@@ -1,0 +1,22 @@
+# Shared guest userspace; the host application tree is exported separately.
+# Build locally using an already present, trusted Wayland base image.
+FROM localhost/veykern-wayland:dev
+RUN pacman -Syu --noconfirm --needed \
+    bash coreutils python waypipe socat pulseaudio libpulse dbus mesa mesa-utils \
+    vulkan-virtio vulkan-tools xorg-xwayland xwayland-satellite xorg-xeyes \
+    xkeyboard-config xorg-xkbcomp gtk3 gtk4 qt6-base \
+    && pacman -Scc --noconfirm \
+    && mkdir -p /var/lib/dbus \
+    && rm -f /etc/machine-id /var/lib/dbus/machine-id \
+    && ln -s /run/veykern-machine-id /etc/machine-id \
+    && ln -s /run/veykern-machine-id /var/lib/dbus/machine-id \
+    && rm -rf /var/lib/xkb \
+    && ln -s /tmp /var/lib/xkb
+COPY examples/audio/veykern-audio-session /usr/local/bin/veykern-audio-session
+RUN chmod 0755 /usr/local/bin/veykern-audio-session \
+    && sed -i 's/--enable-shm=no/--disable-shm=yes/g; s/auth-anonymous=1"/auth-anonymous=1 auth-cookie-enabled=0"/g' /usr/local/bin/veykern-audio-session
+ENV XDG_CACHE_HOME=/tmp/veykern-cache
+
+COPY src/file_portal.py /usr/local/lib/veykern/file_portal.py
+RUN printf '#!/bin/sh\nexec /usr/bin/python3 -I /usr/local/lib/veykern/file_portal.py "$@"\n' > /usr/local/bin/veykern-open-file \
+    && chmod 0755 /usr/local/bin/veykern-open-file

@@ -381,6 +381,52 @@ mod unix {
         }
     }
 
+    // Give the Python picker time to terminate its own dialog on VM shutdown.
+    struct PortalChild(ManagedChild);
+
+    impl Drop for PortalChild {
+        fn drop(&mut self) {
+            if !matches!(self.0 .0.try_wait(), Ok(Some(_))) {
+                let _ = Command::new("/usr/bin/kill")
+                    .arg("-TERM")
+                    .arg(self.0 .0.id().to_string())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                let _ = wait_until(&mut self.0, Duration::from_secs(2));
+            }
+        }
+    }
+
+    fn start_file_portal(plan: &Plan, session: &Path) -> Result<Option<PortalChild>, String> {
+        if !plan
+            .args
+            .iter()
+            .any(|arg| arg == "--annotation=krun.veykern_file_portal=1")
+        {
+            return Ok(None);
+        }
+        let label = plan
+            .args
+            .iter()
+            .find_map(|arg| arg.strip_prefix("--annotation=krun.veykern_process_name="))
+            .unwrap_or("isolated application");
+        let socket = session.join("portal.sock");
+        let mut broker = PortalChild(ManagedChild(
+            Command::new("/usr/bin/python3")
+                .args(["-I", "-c", include_str!("file_portal.py"), "serve"])
+                .arg(&socket)
+                .arg(label)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|error| format!("cannot launch file portal: {error}"))?,
+        ));
+        wait_socket(&socket, &mut broker.0)?;
+        Ok(Some(broker))
+    }
+
     fn run_vsock(plan: &Plan) -> Result<u8, String> {
         let root = runtime_dir()?;
         let session = SessionDir::create(&root).map_err(describe)?;
@@ -406,6 +452,7 @@ mod unix {
                 .map_err(|error| format!("cannot launch Waypipe client: {error}"))?,
         );
         wait_socket(&socket, &mut client)?;
+        let _portal = start_file_portal(plan, &session.0)?;
         let mut audio = Vec::new();
         if plan.audio_playback {
             audio.push(AudioBridge::bind(&session.0.join("audio.sock"), false)?);

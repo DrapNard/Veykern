@@ -92,3 +92,7 @@ process naming, writable exports, host ELF exports, XWayland, Zink and
 microphone require real host validation. Mock tests cover literal argument
 forwarding, PCM directions and optional service policy; they do not prove
 VM isolation, graphics acceleration or host memory reclamation.
+
+### Global launcher preview
+
+The embedded frontend passed nine local tests as an unprivileged user, including a real recursively linked synthetic ELF, permission persistence and backend argv construction. Six file-import tests passed over real Unix streams using a mock picker. Existing Wayland/audio guest mock tests passed. Rust compilation, actual desktop dialogs, patched crun, real VSOCK file transfers, native Firefox/AppImage launch and third-party launcher compatibility remain unverified.

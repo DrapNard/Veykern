@@ -9,6 +9,11 @@ use crate::model::{Mode, ReadOnlyMount, WorkloadName, WorkloadSpec};
 const HELP: &str = "Veykern — Isolated Application Runtime
 
 Usage:
+  veykern PROGRAM [ARG...]
+  veykern -- PROGRAM [ARG...]
+  veykern app-plan PROGRAM [ARG...]
+  veykern permissions list|reset ID
+  veykern desktop-install PROGRAM
   veykern doctor
   veykern plan --name NAME --image IMAGE [OPTIONS] [-- COMMAND ARG...]
   veykern run  --name NAME --image IMAGE [OPTIONS] [-- COMMAND ARG...]
@@ -29,6 +34,7 @@ Options:
   --mount-rw HOST:GUEST            Explicit writable data directory below HOME
   --opengl                        Experimental Zink over Venus (requires GPU flags)
   --xwayland                      Experimental guest Xwayland via Waypipe --xwls
+  --file-portal                   On-demand, user-selected host file import
   --microphone                    Explicit default host input stream via VSOCK
   --network                       Opt in to a private runtime network
   --persist                       Dedicated persistent application home
@@ -57,6 +63,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
     let mut host_bundle = None;
     let mut opengl = false;
     let mut xwayland = false;
+    let mut file_portal = false;
     let mut network = false;
     let mut services = crate::services::Services::default();
     let mut mounts = Vec::new();
@@ -116,6 +123,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             "--host-bundle" => host_bundle = Some(PathBuf::from(value()?)),
             "--opengl" => opengl = true,
             "--xwayland" => xwayland = true,
+            "--file-portal" => file_portal = true,
             "--microphone" => services.microphone = true,
             "--network" => network = true,
             "--persist" => services.persist = true,
@@ -211,6 +219,7 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
         process_name,
         opengl,
         xwayland,
+        file_portal,
         host_exec: host_exec_requested,
         runtime: runtime_path,
         wayland,

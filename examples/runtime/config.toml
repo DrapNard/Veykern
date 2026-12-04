@@ -1,0 +1,25 @@
+# Save as ~/.config/veykern/config.toml (directory mode 0700).
+# Environment variables override these values. Sensitive access defaults to ask.
+[launch]
+image = "localhost/veykern-runtime:dev"
+# runtime = "/absolute/path/to/krun"
+display = "auto"
+audio = true
+microphone = "ask"
+network = "ask"
+cwd = "ask"
+files = "ask"
+persist = true
+cpu = "auto"
+ram = "auto"
+gpu = "auto"
+xwayland = "auto"
+opengl = "auto"
+source = "host"
+package_assets = true
+
+# guest preserves /proc/self/exe and uses the runtime glibc; host is experimental.
+loader = "guest"
+
+# Permit an in-guest explicit request to open a host-side picker.
+file_portal = "auto"

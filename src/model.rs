@@ -300,6 +300,7 @@ pub struct WorkloadSpec {
     pub process_name: String,
     pub opengl: bool,
     pub xwayland: bool,
+    pub file_portal: bool,
     pub host_exec: bool,
     pub runtime: Option<PathBuf>,
     pub wayland: bool,
@@ -345,6 +346,9 @@ impl WorkloadSpec {
                     "runtime override requires an absolute UTF-8 path in isolated mode".into(),
                 );
             }
+        }
+        if self.file_portal && !self.wayland_vsock {
+            return Err("--file-portal requires --display wayland-vsock".into());
         }
         if self.wayland_vsock && (!self.wayland || self.runtime.is_none() || !self.ephemeral) {
             return Err("Wayland VSOCK requires --display wayland-vsock, an explicit patched --runtime and --ephemeral".into());
