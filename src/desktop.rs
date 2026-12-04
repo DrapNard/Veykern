@@ -298,7 +298,10 @@ mod unix {
             if let Some(player) = &mut self.playback {
                 if let Some(status) = player.0.try_wait().map_err(describe)? {
                     if !status.success() {
-                        return Err(format!("audio playback exited: {status}"));
+                        return Err(format!(
+                            "audio {} exited: {status}",
+                            if self.capture { "capture" } else { "playback" }
+                        ));
                     }
                 }
                 return Ok(());

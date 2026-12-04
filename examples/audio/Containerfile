@@ -7,3 +7,13 @@ RUN pacman -Syu --noconfirm --needed pulseaudio libpulse dbus socat bash mesa me
     && ln -s /run/veykern-machine-id /var/lib/dbus/machine-id
 COPY veykern-audio-session /usr/local/bin/veykern-audio-session
 RUN chmod 0755 /usr/local/bin/veykern-audio-session
+
+# Veykern writable guest paths
+RUN rm -rf /var/lib/xkb \
+    && ln -s /tmp /var/lib/xkb
+
+ENV XDG_CACHE_HOME=/tmp/veykern-cache
+
+RUN pacman -Syu --noconfirm --needed \
+    vulkan-virtio vulkan-tools xkeyboard-config xorg-xkbcomp \
+    && pacman -Scc --noconfirm

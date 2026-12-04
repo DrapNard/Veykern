@@ -31,7 +31,7 @@ fi
 pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit=yes \
     --disallow-module-loading=yes --disable-shm=yes --use-pid-file=no \
     --log-target=stderr -n \
-    -L "module-native-protocol-unix socket=$socket auth-anonymous=1" \
+    -L "module-native-protocol-unix socket=$socket auth-anonymous=1 auth-cookie-enabled=0" \
     -L 'module-null-sink sink_name=veykern rate=48000 channels=2 format=s16le' "${modules[@]}" &
 pulse_pid=$!
 children+=("$pulse_pid")
