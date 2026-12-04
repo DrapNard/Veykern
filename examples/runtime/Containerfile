@@ -20,3 +20,8 @@ ENV XDG_CACHE_HOME=/tmp/veykern-cache
 COPY src/file_portal.py /usr/local/lib/veykern/file_portal.py
 RUN printf '#!/bin/sh\nexec /usr/bin/python3 -I /usr/local/lib/veykern/file_portal.py "$@"\n' > /usr/local/bin/veykern-open-file \
     && chmod 0755 /usr/local/bin/veykern-open-file
+
+# Runtime cryptography and dynamically loaded PKCS#11 modules
+RUN pacman -Syu --noconfirm --needed \
+    nss nspr p11-kit ca-certificates ca-certificates-mozilla \
+    && pacman -Scc --noconfirm

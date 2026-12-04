@@ -145,6 +145,18 @@ def executable(name):
             f'not an ordinary executable: {path}')
     return path
 
+def simple_exec_target(path):
+    """Recognize only a literal shell exec trampoline; never evaluate shell code."""
+    with path.open('rb') as f:
+        data=f.read(4097)
+    match=re.fullmatch(rb'#![ \t]*/(?:usr/)?bin/(?:ba|da)?sh[ \t]*\r?\n[ \t\r\n]*exec[ \t]+(/[A-Za-z0-9_./+@-]+)[ \t]+"\$@"[ \t\r\n]*',data)
+    if not match: return path
+    target=executable(os.fsdecode(match[1]))
+    if target==path: return path
+    with target.open('rb') as f:
+        if f.read(4)!=b'\x7fELF': return path
+    return target
+
 def digest(path):
     with path.open('rb') as f:
         return hashlib.file_digest(f,'sha256').hexdigest()
@@ -157,6 +169,7 @@ def desktop_identity(name, path):
         return fallback
     roots=[Path(os.environ.get('XDG_DATA_HOME',home()/'.local/share'))/'applications']
     roots.extend(Path(p)/'applications' for p in os.environ.get('XDG_DATA_DIRS','/usr/local/share:/usr/share').split(':') if p.startswith('/'))
+    target=simple_exec_target(path)
     for root in roots:
         if not root.is_dir(): continue
         for f in sorted(root.glob('*.desktop')):
@@ -170,7 +183,8 @@ def desktop_identity(name, path):
                 command=shlex.split(entry.get('Exec',''))
                 if not command: continue
                 command,_=resolve_command(command)
-                if executable(command[0])!=path: continue
+                candidate=executable(command[0])
+                if candidate!=path and simple_exec_target(candidate)!=target: continue
                 return {'name':entry.get('Name',base),'app_id':f.stem,
                         'icon':entry.get('Icon',base),'desktop_file':str(f)}
             except (OSError,ValueError,KeyError,configparser.Error,LaunchError): continue
@@ -282,7 +296,7 @@ class Tree:
     """A per-launch copied tree, not a bind of the host system or its sockets."""
     def __init__(self, root, loader='guest', application=None, bundle=None):
         self.root=root; self.loader=loader; self.application=application; self.bundle=bundle; self.files={}; self.size=0; self.scanned=set(); self.libdirs=set(); self.unresolved=set(); self.graphics=set()
-        self.readelf=tool('readelf'); self.cache={}; self.meta={}
+        self.readelf=tool('readelf'); self.cache={}; self.meta={}; self.package_libs={}
         require(self.readelf,'readelf (binutils) is required for host application loading')
         if tool('ldconfig'):
             result=capture([tool('ldconfig'),'-p'],check=False)
@@ -340,8 +354,11 @@ class Tree:
             for directory in item.split(':'):
                 directory=directory.replace('${ORIGIN}',str(origin)).replace('$ORIGIN',str(origin))
                 if directory.startswith('/') and '$' not in directory: paths.append(Path(directory)/name)
+        private=self.package_libs.get(name,[])
+        paths.extend(p for p in private if p.parent==origin)
         paths.extend(self.cache.get(name,[]))
         paths.extend(Path(p)/name for p in ('/usr/lib','/usr/lib32','/lib','/lib64','/usr/local/lib'))
+        paths.extend(private)
         for candidate in paths:
             if not candidate.is_file() or not self.allowed_dependency(candidate): continue
             try: meta=self.info(candidate)
@@ -381,6 +398,7 @@ class Tree:
         pkg=result.stdout.strip()
         require(re.fullmatch(r'[A-Za-z0-9@._+\-]+',pkg),'invalid package name')
         files=capture([pacman,'-Qlq',pkg]).stdout.splitlines()
+        selected=[]
         for name in files:
             p=Path(name)
             if not p.is_absolute() or '..' in p.parts or not p.is_file(): continue
@@ -390,7 +408,11 @@ class Tree:
             real=p.resolve(strict=True)
             if not any(real.is_relative_to(Path(x)) for x in ('/usr','/opt')): continue
             if self.guest_library(p.name) or '/dri/' in str(p) or '/vulkan/icd.d/' in str(p): continue
-            self.scan(p)
+            selected.append(p)
+            if re.search(r'\.so(?:\.|$)',p.name):
+                self.package_libs.setdefault(p.name,[]).append(p)
+        # Index the entire package before resolving the first ELF.
+        for p in selected: self.scan(p)
         return pkg
     def fingerprint(self):
         h=hashlib.sha256()
@@ -498,12 +520,15 @@ def launch(backend, argv, preview=False):
                 require((bundle.is_relative_to(Path('/opt')) and bundle!=Path('/opt')) or (bundle.is_relative_to(home()) and bundle!=home()),'bundle must be a selected subdirectory of HOME or /opt')
                 if bundle.is_relative_to(home()):
                     require(not any(p in {'.ssh','.gnupg','.aws','.kube','.password-store','.config'} for p in bundle.relative_to(home()).parts),'credential directory is not an application bundle')
-            tree=Tree(root,cfg['loader'],path,bundle); tree.scan(path)
-            if bundle: tree.portable_bundle()
+            target=simple_exec_target(path)
+            if bundle: require(target.is_relative_to(bundle),'wrapper target escapes selected application bundle')
+            tree=Tree(root,cfg['loader'],path,bundle)
             package=tree.package(path) if cfg['package_assets']=='1' and not bundle else None
+            tree.scan(path); tree.scan(target)
+            if bundle: tree.portable_bundle()
             # Keep original symlink name available for applications using argv[0].
             require(not tree.unresolved,'unresolved host ELF dependencies: '+', '.join(sorted(tree.unresolved)))
-            command,extra=tree.command(path); env.update(extra)
+            command,extra=tree.command(target); env.update(extra)
             fingerprint=tree.fingerprint()
             print(f'veykern: staged {len(tree.files)} files ({tree.size/1048576:.1f} MiB)'+(f' from {package}' if package else ''),file=sys.stderr)
         else:

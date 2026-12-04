@@ -95,6 +95,29 @@ class LauncherTests(unittest.TestCase):
         shutil.rmtree(app)
         self.assertEqual(subprocess.run(cmd,env={**n.host_env(),**env}).returncode,42)
 
+    @unittest.skipUnless(shutil.which('cc') and shutil.which('readelf'),'compiler/binutils required')
+    def test_private_package_libraries_and_exec_wrapper(self):
+        app=self.home/'program'; app.mkdir(); stage=self.home/'stage'; stage.mkdir()
+        (app/'private.c').write_text('int private_value(void) { return 42; }')
+        (app/'main.c').write_text('int private_value(void); int main(void) { return private_value(); }')
+        library=app/'libveykern_private_test.so'
+        exe=app/'real-program'
+        subprocess.run(['cc','-shared','-fPIC','-o',str(library),str(app/'private.c')],check=True)
+        subprocess.run(['cc','-o',str(exe),str(app/'main.c'),'-L'+str(app),'-lveykern_private_test'],check=True)
+        wrapper=app/'wrapper'; wrapper.write_text(f'#!/bin/sh\nexec {exe} "$@"\n'); wrapper.chmod(0o700)
+        self.assertEqual(n.simple_exec_target(wrapper),exe)
+        complex_wrapper=app/'complex'; complex_wrapper.write_text(f'#!/bin/sh\necho before\nexec {exe} "$@"\n'); complex_wrapper.chmod(0o700)
+        self.assertEqual(n.simple_exec_target(complex_wrapper),complex_wrapper)
+        # Package index is populated before scanning any ELF; no RUNPATH here.
+        t=n.Tree(stage,application=wrapper); t.package_libs={library.name:[library]}
+        t.scan(wrapper); t.scan(exe)
+        self.assertFalse(t.unresolved); self.assertIn(library,t.files)
+        cmd,env=t.command(exe)
+        cmd=[arg.replace(n.GUEST,str(stage)) for arg in cmd]
+        env={k:v.replace(n.GUEST,str(stage)) for k,v in env.items()}
+        shutil.rmtree(app)
+        self.assertEqual(subprocess.run(cmd,env={**n.host_env(),**env}).returncode,42)
+
     def test_script_and_appimage(self):
         app=self.home/'program'; app.mkdir(); stage=self.home/'stage'; stage.mkdir()
         exe=app/'script'; exe.write_text('#!/bin/sh\nexit 42\n'); exe.chmod(0o700)
