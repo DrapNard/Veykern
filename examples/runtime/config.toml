@@ -23,3 +23,7 @@ loader = "guest"
 
 # Permit an in-guest explicit request to open a host-side picker.
 file_portal = "auto"
+
+# A selected installation directory (one live read-only mount, no payload copy).
+# bundle = "/home/user/Games/Example"
+# appimage_extract = false

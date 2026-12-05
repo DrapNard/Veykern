@@ -25,3 +25,8 @@ RUN printf '#!/bin/sh\nexec /usr/bin/python3 -I /usr/local/lib/veykern/file_port
 RUN pacman -Syu --noconfirm --needed \
     nss nspr p11-kit ca-certificates ca-certificates-mozilla \
     && pacman -Scc --noconfirm
+
+# Runtime cryptography and dynamically loaded PKCS#11 modules
+RUN pacman -Syu --noconfirm --needed \
+    nss nspr p11-kit ca-certificates ca-certificates-mozilla \
+    && pacman -Scc --noconfirm

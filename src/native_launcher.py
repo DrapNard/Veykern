@@ -1,7 +1,7 @@
 """Host-side native application launcher. No application code runs on the host.
 
 The Rust OCI backend remains the isolation boundary. This frontend prepares a
-private read-only application tree, resolves explicit permissions, and delegates
+private read-only application mount plan, resolves explicit permissions, and delegates
 execution to that backend. It is not an XDG portal implementation.
 """
 from __future__ import annotations
@@ -24,14 +24,15 @@ import tomllib
 
 GUEST = '/opt/veykern/launch'
 SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
-LIMIT_BYTES = 2 * 1024**3
-LIMIT_FILES = 20000
+LIMIT_MOUNTS = 512
+CONTROL = GUEST + "/control"
+PRIVATE_PARTS = {".ssh", ".gnupg", ".aws", ".kube", ".password-store", ".config"}
 BOOL = {'1': True, '0': False, 'true': True, 'false': False}
 DEFAULTS = {'display': 'auto', 'audio': '1', 'microphone': 'ask', 'network': 'ask',
             'gpu': 'auto', 'opengl': 'auto', 'xwayland': 'auto', 'cpu': 'auto',
             'ram': 'auto', 'persist': '1', 'cwd': 'ask', 'files': 'ask',
             'source': 'host', 'image': 'localhost/veykern-runtime:dev', 'runtime': '',
-            'forward_env': '', 'package_assets': '1', 'loader': 'guest', 'file_portal': 'auto', 'bundle': ''}
+            'forward_env': '', 'package_assets': '1', 'loader': 'guest', 'file_portal': 'auto', 'bundle': '', 'appimage_extract': '0'}
 GUEST_ENV = {'LANG', 'LANGUAGE', 'TZ', 'TERM', 'COLORTERM', 'GDK_BACKEND',
              'QT_QPA_PLATFORM', 'QT_SCALE_FACTOR', 'QT_AUTO_SCREEN_SCALE_FACTOR',
              'SDL_VIDEODRIVER', 'SDL_AUDIODRIVER', 'MOZ_ENABLE_WAYLAND', 'GDK_SCALE',
@@ -115,6 +116,7 @@ def settings():
     require(result['source'] in ('host','guest'), 'source must be host or guest')
     require(result['opengl'] in ('auto','zink','software','off'), 'opengl must be auto, zink, software or off')
     require(result['package_assets'] in ('0','1'), 'package_assets must be 0 or 1')
+    require(result['appimage_extract'] in ('0','1'), 'appimage_extract must be 0 or 1')
     require(result['loader'] in ('guest','host'), 'loader must be guest or host')
     for k, low, high in [('cpu',1,16),('ram',128,1048576),('gpu',0,2**32-1)]:
         val=result[k]
@@ -157,9 +159,29 @@ def simple_exec_target(path):
         if f.read(4)!=b'\x7fELF': return path
     return target
 
-def digest(path):
-    with path.open('rb') as f:
-        return hashlib.file_digest(f,'sha256').hexdigest()
+def mount_path(path):
+    require(path.is_absolute() and '..' not in path.parts and not any(c in str(path) for c in (':', ',', '\n', '\r')),
+            f'unsupported mount path: {path}')
+    require(not any(ord(c)<32 or ord(c)==127 for c in str(path)), 'mount path contains control characters')
+    return path
+
+def bundle_path(path):
+    path=mount_path(path.resolve(strict=True))
+    require(path.is_dir(), 'application bundle must be a directory')
+    h=home()
+    if path.is_relative_to(h):
+        rel=path.relative_to(h)
+        require(rel.parts and not PRIVATE_PARTS.intersection(rel.parts), 'invalid or restricted application bundle')
+        require(str(rel) not in ('.local', '.local/share', '.steam', '.steam/steam', '.local/share/Steam'), 'select the individual application, not its library or home')
+    else:
+        require(any(path.is_relative_to(base) and len(path.relative_to(base).parts)>=depth
+                    for base,depth in ((Path('/opt'),1),(Path('/mnt'),2),(Path('/media'),2),(Path('/run/media'),3))),
+                'bundle must be a selected application subdirectory of HOME, /opt or a mounted game drive')
+    return path
+
+def file_identity(path):
+    st=path.stat()
+    return (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_mode)
 
 def desktop_identity(name, path):
     """Read desktop metadata only; never execute its Exec or TryExec field."""
@@ -293,10 +315,10 @@ def guest_environment(cfg, overrides):
     return env
 
 class Tree:
-    """A per-launch copied tree, not a bind of the host system or its sockets."""
+    """Resolve selected live read-only exports; no payload bytes are staged."""
     def __init__(self, root, loader='guest', application=None, bundle=None):
         self.root=root; self.loader=loader; self.application=application; self.bundle=bundle; self.files={}; self.size=0; self.scanned=set(); self.libdirs=set(); self.unresolved=set(); self.graphics=set()
-        self.readelf=tool('readelf'); self.cache={}; self.meta={}; self.package_libs={}
+        self.readelf=tool('readelf'); self.cache={}; self.meta={}; self.package_libs={}; self.bundle_inventory={}
         require(self.readelf,'readelf (binutils) is required for host application loading')
         if tool('ldconfig'):
             result=capture([tool('ldconfig'),'-p'],check=False)
@@ -313,24 +335,29 @@ class Tree:
         roots=[Path('/usr'),Path('/lib').resolve(),Path('/lib64').resolve(),Path('/opt')]
         if self.application and self.application.is_relative_to(home()):
             relative=self.application.relative_to(home())
-            private={'.ssh','.gnupg','.aws','.kube','.password-store','.config'}
-            if len(relative.parts)>1 and not any(p in private for p in relative.parts):
-                roots.append(self.application.parent)
+            if relative.parts and not PRIVATE_PARTS.intersection(relative.parts):
+                roots.append(self.application.parent if self.application.parent!=home() else self.application)
         if self.bundle: roots.append(self.bundle)
         return any(resolved.is_relative_to(r) for r in roots)
-    def copy(self, path):
-        path=Path(path)
-        require(path.is_absolute() and '..' not in path.parts,'invalid staged path')
+    def register(self, path):
+        path=mount_path(Path(path))
         if path in self.files: return
-        src=path.resolve(strict=True); st=src.stat()
-        require(stat.S_ISREG(st.st_mode) and not st.st_mode&0o6000,f'cannot stage privileged or special file: {path}')
-        require(len(self.files)<LIMIT_FILES and self.size+st.st_size<=LIMIT_BYTES,'application tree exceeds staging limits')
-        dst=self.root/'root'/str(path).lstrip('/')
-        dst.parent.mkdir(parents=True,exist_ok=True)
-        # Copy bytes rather than making host-visible writable hardlinks or symlinks.
-        with src.open('rb') as fi,dst.open('xb') as fo: shutil.copyfileobj(fi,fo,1024*1024)
-        dst.chmod(0o700 if st.st_mode&0o111 else 0o600)
-        self.files[path]=dst; self.size+=dst.stat().st_size
+        src=mount_path(path.resolve(strict=True)); st=src.stat()
+        require(self.allowed_dependency(src),f'unsupported application export: {src}')
+        require(stat.S_ISREG(st.st_mode) and not st.st_mode&0o6000,f'cannot export privileged or special file: {path}')
+        self.files[path]=src; self.size+=st.st_size
+
+    def mounts(self):
+        # Never overlap a bundle directory with individual children.
+        options=[]
+        if self.bundle: options+=['--mount-bundle-ro',str(self.bundle)]
+        for path in sorted(self.files,key=str):
+            if self.bundle and path.is_relative_to(self.bundle): continue
+            options+=['--mount-app-ro',str(path)]
+        require(len(options)//2<=LIMIT_MOUNTS,'too many individual application mounts; select an application directory with VEYKERN_BUNDLE')
+        require(sum(len(os.fsencode(x)) for x in options)<196608,'application mount arguments too large; use an explicit bundle')
+        return options
+
     def info(self,path):
         path=path.resolve(strict=True)
         if path in self.meta: return self.meta[path]
@@ -368,27 +395,45 @@ class Tree:
     def scan(self,path):
         path=Path(path)
         if path in self.scanned: return
-        self.scanned.add(path); self.copy(path)
+        self.scanned.add(path); self.register(path)
         info=self.info(path)
         if info is None: return
         if info[2] and self.loader=='host':
             require(self.allowed_dependency(info[2]),f'unsupported ELF interpreter: {info[2]}')
-            self.copy(info[2]); self.libdirs.add(info[2].parent)
+            self.register(info[2]); self.libdirs.add(info[2].parent)
         for name in info[3]:
             if self.guest_library(name): self.graphics.add(name); continue
             dep=self.resolve_lib(name,path.resolve().parent,info)
             if dep is None: self.unresolved.add(name); continue
             self.libdirs.add(dep.parent); self.scan(dep)
     def portable_bundle(self):
+        """One directory mount; inspect metadata and candidate shared objects only."""
         require(self.bundle and self.bundle.is_dir(),'invalid application bundle')
-        for directory,dirs,files in os.walk(self.bundle,followlinks=False):
+        libs=[]; device=self.bundle.stat().st_dev
+        def fail(error): raise error
+        for directory,dirs,files in os.walk(self.bundle,followlinks=False,onerror=fail):
             base=Path(directory)
+            self.bundle_inventory[base]=file_identity(base)
+            for name in dirs+files:
+                path=base/name; st=path.lstat()
+                require(name not in PRIVATE_PARTS, f'restricted directory in bundle: {path}')
+                require(st.st_dev==device, f'nested filesystem in bundle: {path}')
+                if stat.S_ISLNK(st.st_mode):
+                    link=os.readlink(path)
+                    require(not os.path.isabs(link) and path.resolve(strict=True).is_relative_to(self.bundle),f'unsupported external or absolute bundle symlink: {path}')
+                else:
+                    require(stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode),f'special file in bundle: {path}')
+                    require(not st.st_mode&0o6000,f'privileged entry in bundle: {path}')
+                self.bundle_inventory[path]=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_mode)
+                if path.is_file() and re.search(r'\.so(?:\.|$)',name) and not self.guest_library(name):
+                    self.package_libs.setdefault(name,[]).append(path)
+                    libs.append(path)
             dirs[:]=[d for d in dirs if not (base/d).is_symlink()]
-            for name in files:
-                path=base/name
-                if not path.is_file() or not path.resolve().is_relative_to(self.bundle): continue
-                if self.guest_library(name) or '/dri/' in str(path) or '/vulkan/icd.d/' in str(path): continue
-                self.scan(path)
+        # Resolve only the executable closure. Bundled plugins and assets are
+        # already visible through the one directory mount, not copied or hashed.
+        for lib in libs:
+            if lib.parent==self.application.parent:
+                self.libdirs.add(lib.parent)
 
     def package(self,path):
         pacman=tool('pacman')
@@ -415,10 +460,13 @@ class Tree:
         for p in selected: self.scan(p)
         return pkg
     def fingerprint(self):
-        h=hashlib.sha256()
-        for p,dst in sorted(self.files.items(),key=lambda x:str(x[0])):
-            h.update(str(p).encode()+b'\0'+digest(dst).encode()+b'\n')
+        h=hashlib.sha256(b'veykern-live-mount-v1\0')
+        for path,src in sorted(self.files.items(),key=lambda x:str(x[0])):
+            h.update(repr((str(path),str(src),file_identity(src))).encode()+b'\n')
+        for path,entry in sorted(self.bundle_inventory.items(),key=lambda x:str(x[0])):
+            h.update(repr((str(path),entry)).encode()+b'\n')
         return h.hexdigest()
+
     def command(self,path):
         with path.open('rb') as f: header=f.read(4096)
         meta=self.info(path)
@@ -426,8 +474,8 @@ class Tree:
         libpath=':'.join(self.guest(p) for p in sorted(self.libdirs,key=str))
         if header[:4]==b'\x7fELF':
             if header[8:11]==b'AI\x02':
-                # The AppImage runtime, including extraction, executes inside the guest.
-                extra={'APPIMAGE_EXTRACT_AND_RUN':'1'}
+                # The AppImage runtime executes inside the guest; no silent extraction.
+                extra={} # direct guest FUSE execution; extraction is opt-in in launch()
                 if libpath: extra['LD_LIBRARY_PATH']=libpath
                 return [dest],extra
             if meta[2]:
@@ -505,7 +553,7 @@ def launch(backend, argv, preview=False):
             'image':cfg['image'],'runtime':runtime,'display':display,'gpu_flags':gpu,
             'opengl':opengl,'xwayland':xwayland,'cpu':cfg['cpu'],'ram_mib':cfg['ram'],
             'permissions':policy.decisions,'cwd_policy':cfg['cwd'],'files_policy':cfg['files'],
-            'loader':cfg['loader'],'file_portal':cfg['file_portal'],'bundle':cfg['bundle'] or None,'note':'No execution, staging, permission lookup or prompts in app-plan.'},indent=2)); return 0
+            'loader':cfg['loader'],'file_portal':cfg['file_portal'],'bundle':cfg['bundle'] or None,'storage':'read-only live mounts','note':'No execution, staging, permission lookup or prompts in app-plan.'},indent=2)); return 0
     require(os.getuid()!=0,'run Veykern as a normal user, not root')
     image=image_id(cfg['image'])
     with tempfile.TemporaryDirectory(prefix='launch-',dir=private_dir(home()/'.veykern-stage')) as directory:
@@ -515,24 +563,23 @@ def launch(backend, argv, preview=False):
             if cfg['bundle']:
                 raw=Path(cfg['bundle']).expanduser()
                 require(raw.is_absolute(),'VEYKERN_BUNDLE requires an absolute directory')
-                bundle=raw.resolve(strict=True)
-                require(bundle.is_dir() and path.is_relative_to(bundle),'executable must be inside the selected bundle')
-                require((bundle.is_relative_to(Path('/opt')) and bundle!=Path('/opt')) or (bundle.is_relative_to(home()) and bundle!=home()),'bundle must be a selected subdirectory of HOME or /opt')
-                if bundle.is_relative_to(home()):
-                    require(not any(p in {'.ssh','.gnupg','.aws','.kube','.password-store','.config'} for p in bundle.relative_to(home()).parts),'credential directory is not an application bundle')
+                bundle=bundle_path(raw)
+                require(path.is_relative_to(bundle),'executable must be inside the selected bundle')
             target=simple_exec_target(path)
             if bundle: require(target.is_relative_to(bundle),'wrapper target escapes selected application bundle')
             tree=Tree(root,cfg['loader'],path,bundle)
             package=tree.package(path) if cfg['package_assets']=='1' and not bundle else None
-            tree.scan(path); tree.scan(target)
             if bundle: tree.portable_bundle()
+            tree.scan(path); tree.scan(target)
             # Keep original symlink name available for applications using argv[0].
             require(not tree.unresolved,'unresolved host ELF dependencies: '+', '.join(sorted(tree.unresolved)))
             command,extra=tree.command(target); env.update(extra)
+            if cfg['appimage_extract']=='1': env['APPIMAGE_EXTRACT_AND_RUN']='1'
             fingerprint=tree.fingerprint()
-            print(f'veykern: staged {len(tree.files)} files ({tree.size/1048576:.1f} MiB)'+(f' from {package}' if package else ''),file=sys.stderr)
+            app_mounts=tree.mounts()
+            print(f'veykern: {len(app_mounts)//2} read-only application mounts; no payload copied'+(f' from {package}' if package else ''),file=sys.stderr)
         else:
-            command=[args[0]]; fingerprint=image
+            command=[args[0]]; fingerprint=image; app_mounts=[]; bundle=None
         # A normal application is a workload identity, not an individual window.
         # Generic interpreters, scripts, and guest-image commands instead bind
         # remembered grants to the exact invocation, to avoid granting every script.
@@ -545,6 +592,7 @@ def launch(backend, argv, preview=False):
         policy=Policy(app,path or args[0],stable,fingerprint)
         options=[backend,'run','--name',(re.sub(r'[^a-z0-9]+','-',Path(args[0]).name.lower()).strip('-')[:28].strip('-') or 'app')+'-'+stable[:12],
                  '--image',image,'--runtime',runtime,'--ephemeral','--process-name',re.sub(r'[^A-Za-z0-9_.-]','_',Path(args[0]).name)[:12] or 'app']
+        options+=app_mounts
         # Don't allow a workload to change its own authorization via a guest env value.
         if display: options+=['--display','wayland-vsock']
         if display and cfg['file_portal']!='0' and cfg['files']!='0': options+=['--file-portal']
@@ -559,7 +607,10 @@ def launch(backend, argv, preview=False):
             if cfg[k]!='auto': options += [flag,cfg[k]]
         # Explicit cwd share only. No implicit whole-home mount.
         cwd=None; host_cwd=None; cwd_mode=cfg['cwd']
-        if cwd_mode!='0' and Path.cwd().resolve()!=home():
+        if bundle and cwd_mode!='0':
+            # Preserve game-relative asset access; never auto-export the bundle writable.
+            cwd=tree.guest(Path.cwd().resolve() if Path.cwd().resolve().is_relative_to(bundle) else target.parent)
+        if cwd_mode!='0' and cwd is None and Path.cwd().resolve()!=home():
             try: candidate=eligible_file(Path.cwd())
             except LaunchError: candidate=None
             if candidate:
@@ -578,6 +629,8 @@ def launch(backend, argv, preview=False):
             except OSError: exists=False
             if not exists: mapped.append(arg); continue
             if not (candidate.is_absolute() or '/' in arg or candidate.is_file() or candidate.is_dir()): mapped.append(arg); continue
+            if bundle and candidate.resolve().is_relative_to(bundle):
+                mapped.append(tree.guest(candidate.resolve())); continue
             selected=eligible_file(candidate)
             if host_cwd and selected.is_relative_to(host_cwd):
                 rel=selected.relative_to(host_cwd)
@@ -588,7 +641,7 @@ def launch(backend, argv, preview=False):
                 options+=['--mount-ro',f'{selected}:{dest}']
             mapped.append(exports[selected])
         create_guest_wrapper(root,command,env,cwd,gpu,opengl)
-        options+=['--mount-ro',f'{root}:{GUEST}','--','/bin/sh',GUEST+'/launch.sh',*mapped]
+        options+=['--mount-ro',f'{root}:{CONTROL}','--','/bin/sh',CONTROL+'/launch.sh',*mapped]
         return supervise(options)
 
 def supervise(argv):

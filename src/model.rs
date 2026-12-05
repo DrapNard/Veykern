@@ -133,6 +133,117 @@ impl ReadOnlyMount {
         })
     }
 
+    /// A live read-only application export, separate from user document mounts.
+    /// The caller chooses the source; the guest destination is derived, never
+    /// supplied by the workload. This does not grant the whole host filesystem.
+    pub fn parse_application(value: &str, home: &Path, bundle: bool) -> Result<Self, String> {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
+        fn canonical_text(value: &str) -> bool {
+            value.starts_with('/')
+                && !value.contains(':')
+                && !value.contains(',')
+                && !value.chars().any(char::is_control)
+                && !value
+                    .split('/')
+                    .skip(1)
+                    .any(|p| p.is_empty() || p == "." || p == "..")
+        }
+        fn scoped(path: &Path, home: &Path, bundle: bool) -> bool {
+            if let Ok(rel) = path.strip_prefix(home) {
+                let blocked = [
+                    ".ssh",
+                    ".gnupg",
+                    ".aws",
+                    ".config",
+                    ".kube",
+                    ".password-store",
+                ];
+                if rel.as_os_str().is_empty()
+                    || rel.components().any(|c| match c {
+                        Component::Normal(name) => {
+                            blocked.iter().any(|p| name == std::ffi::OsStr::new(p))
+                        }
+                        _ => true,
+                    })
+                {
+                    return false;
+                }
+                return !bundle
+                    || ![
+                        ".local",
+                        ".local/share",
+                        ".steam",
+                        ".steam/steam",
+                        ".local/share/Steam",
+                    ]
+                    .iter()
+                    .any(|p| rel == Path::new(p));
+            }
+            // External installations require a selected subtree, not a disk or mount root.
+            for (base, depth) in [("/opt", 1), ("/mnt", 2), ("/media", 2), ("/run/media", 3)] {
+                if let Ok(rel) = path.strip_prefix(base) {
+                    return rel.components().count() >= depth + if bundle { 0 } else { 1 };
+                }
+            }
+            // Individual installed files only. Never export a system directory.
+            !bundle
+                && [
+                    "/usr/bin",
+                    "/usr/lib",
+                    "/usr/lib32",
+                    "/usr/lib64",
+                    "/usr/share",
+                    "/usr/local/bin",
+                    "/usr/local/lib",
+                    "/usr/local/share",
+                    "/lib",
+                    "/lib64",
+                    "/bin",
+                ]
+                .iter()
+                .any(|base| path.starts_with(base) && path != Path::new(base))
+        }
+        if !canonical_text(value) {
+            return Err("invalid application mount path".into());
+        }
+        let requested = Path::new(value);
+        let home = home
+            .canonicalize()
+            .map_err(|e| format!("resolve HOME: {e}"))?;
+        let source = requested
+            .canonicalize()
+            .map_err(|e| format!("resolve application mount: {e}"))?;
+        let text = source.to_str().ok_or("application path must be UTF-8")?;
+        if !canonical_text(text)
+            || !scoped(requested, &home, bundle)
+            || !scoped(&source, &home, bundle)
+        {
+            return Err("application mount outside permitted installation paths".into());
+        }
+        if bundle && source != requested {
+            return Err("bundle path must be canonical".into());
+        }
+        let metadata = source
+            .metadata()
+            .map_err(|e| format!("application mount metadata: {e}"))?;
+        if (bundle && !metadata.is_dir()) || (!bundle && !metadata.is_file()) {
+            return Err(
+                "application export must be a regular file or explicit bundle directory".into(),
+            );
+        }
+        #[cfg(unix)]
+        if metadata.permissions().mode() & 0o6000 != 0 {
+            return Err("privileged application mount forbidden".into());
+        }
+        let target = format!("/opt/veykern/launch/root{value}");
+        Ok(Self {
+            source,
+            target,
+            writable: false,
+        })
+    }
+
     /// Explicit writable data directory. No whole-home or hidden path exports.
     pub fn parse_rw(value: &str, home: &Path) -> Result<Self, String> {
         let mut mount = Self::parse(value, home)?;

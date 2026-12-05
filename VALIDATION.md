@@ -96,3 +96,13 @@ VM isolation, graphics acceleration or host memory reclamation.
 ### Global launcher preview
 
 The embedded frontend passed nine local tests as an unprivileged user, including a real recursively linked synthetic ELF, permission persistence and backend argv construction. Six file-import tests passed over real Unix streams using a mock picker. Existing Wayland/audio guest mock tests passed. Rust compilation, actual desktop dialogs, patched crun, real VSOCK file transfers, native Firefox/AppImage launch and third-party launcher compatibility remain unverified.
+
+### Live application mount preview
+
+The Python tests check recursive ELF resolution, wrapper relocation, generated
+mount arguments, the separate control directory, bundle path rejection and a
+16 GiB sparse asset that is never opened or copied. Synthetic execution uses
+symlinks only in the test fixture to model the layout; production uses OCI bind
+mounts. Rust plan tests cover read-only targets and invalid/overlapping exports.
+Actual krun guest mounts, enforcement and large real-game compatibility require
+validation on the target machine. No performance or DAX claim is made.

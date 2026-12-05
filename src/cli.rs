@@ -42,6 +42,8 @@ Options:
   --audio-server tcp:HOST:PORT     Explicit PulseAudio-compatible endpoint (requires network)
   --audio-cookie GUEST_PATH        Optional cookie from an explicit read-only file export
   --mount-ro HOST:GUEST            Export a selected file/directory read-only
+  --mount-app-ro PATH              Export a selected application file at its relocated path
+  --mount-bundle-ro DIR            Export an explicit application installation directory read-only
   --gpu-flags N                   Experimental krun GPU flags (decimal)
   --runtime PATH                  Explicit absolute isolated runtime override
   --display none|wayland|wayland-vsock  Default: none; explicit VSOCK preview
@@ -82,8 +84,10 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
             command.extend(it.cloned());
             break;
         }
-        if !matches!(argument.as_str(), "--mount-ro" | "--mount-rw")
-            && !seen.insert(argument.as_str())
+        if !matches!(
+            argument.as_str(),
+            "--mount-ro" | "--mount-rw" | "--mount-app-ro" | "--mount-bundle-ro"
+        ) && !seen.insert(argument.as_str())
         {
             return Err(format!("duplicate option: {argument}"));
         }
@@ -151,6 +155,16 @@ fn parse_spec(args: &[String]) -> Result<WorkloadSpec, String> {
                         .parse()
                         .map_err(|_| "GPU flags must be a decimal u32")?,
                 )
+            }
+            "--mount-app-ro" | "--mount-bundle-ro" => {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .ok_or("HOME is not set")?;
+                mounts.push(ReadOnlyMount::parse_application(
+                    value()?,
+                    &home,
+                    argument == "--mount-bundle-ro",
+                )?);
             }
             "--mount-ro" | "--mount-rw" => {
                 let home = std::env::var_os("HOME")

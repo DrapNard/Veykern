@@ -92,7 +92,13 @@ class LauncherTests(unittest.TestCase):
         # Substitute the local stage path for the future guest mount point.
         cmd=[arg.replace(n.GUEST,str(stage)) for arg in cmd]
         env={k:v.replace(n.GUEST,str(stage)) for k,v in env.items()}
-        shutil.rmtree(app)
+        # Simulate the guest mount layout with symlinks only in the test.
+        # Production uses read-only OCI bind mounts, never these symlinks.
+        self.assertFalse(list(stage.iterdir()))
+        for original,source in t.files.items():
+            dst=stage/'root'/str(original).lstrip('/')
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            dst.symlink_to(source)
         self.assertEqual(subprocess.run(cmd,env={**n.host_env(),**env}).returncode,42)
 
     @unittest.skipUnless(shutil.which('cc') and shutil.which('readelf'),'compiler/binutils required')
@@ -115,7 +121,13 @@ class LauncherTests(unittest.TestCase):
         cmd,env=t.command(exe)
         cmd=[arg.replace(n.GUEST,str(stage)) for arg in cmd]
         env={k:v.replace(n.GUEST,str(stage)) for k,v in env.items()}
-        shutil.rmtree(app)
+        # Simulate the guest mount layout with symlinks only in the test.
+        # Production uses read-only OCI bind mounts, never these symlinks.
+        self.assertFalse(list(stage.iterdir()))
+        for original,source in t.files.items():
+            dst=stage/'root'/str(original).lstrip('/')
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            dst.symlink_to(source)
         self.assertEqual(subprocess.run(cmd,env={**n.host_env(),**env}).returncode,42)
 
     def test_script_and_appimage(self):
@@ -126,7 +138,35 @@ class LauncherTests(unittest.TestCase):
         # AppImage classification: mock ELF metadata, no runtime invoked on host.
         fake=app/'test.AppImage'; fake.write_bytes(b'\x7fELF'+b'\x00'*4+b'AI\x02')
         with patch.object(t,'info',return_value=('ELF64','x86',None,[],[])):
-            self.assertEqual(t.command(fake)[1]['APPIMAGE_EXTRACT_AND_RUN'],'1')
+            self.assertNotIn('APPIMAGE_EXTRACT_AND_RUN',t.command(fake)[1])
+
+    def test_large_bundle_uses_one_mount_without_copy(self):
+        app=self.home/'game'; app.mkdir(); stage=self.home/'stage'; stage.mkdir()
+        exe=app/'play'; exe.write_text('#!/bin/sh\nexit 0\n'); exe.chmod(0o700)
+        asset=app/'assets.pak'
+        with asset.open('wb') as f: f.truncate(16*1024**3)
+        t=n.Tree(stage,application=exe,bundle=n.bundle_path(app))
+        original_open=Path.open
+        def no_asset_reads(path,*args,**kwargs):
+            if path==asset: raise AssertionError('large asset was read')
+            return original_open(path,*args,**kwargs)
+        with patch.object(Path,'open',no_asset_reads):
+            t.portable_bundle(); t.scan(exe)
+            before=t.fingerprint()
+            self.assertEqual(t.mounts(),['--mount-bundle-ro',str(app)])
+        self.assertFalse(list(stage.iterdir()))
+        self.assertEqual(asset.stat().st_size,16*1024**3)
+        with asset.open('r+b') as f: f.write(b'updated')
+        t2=n.Tree(stage,application=exe,bundle=app); t2.portable_bundle(); t2.scan(exe)
+        self.assertNotEqual(before,t2.fingerprint())
+
+    def test_bundle_rejects_external_symlink_and_private_root(self):
+        app=self.home/'game'; app.mkdir(); stage=self.home/'stage'; stage.mkdir()
+        hidden=self.home/'.ssh'; hidden.mkdir(); (hidden/'key').write_text('private')
+        for path in (self.home,hidden,Path('/usr')):
+            with self.assertRaises(n.LaunchError): n.bundle_path(path)
+        (app/'link').symlink_to(hidden/'key')
+        with self.assertRaises(n.LaunchError): n.Tree(stage,application=app/'play',bundle=app).portable_bundle()
 
     @unittest.skipIf(os.getuid()==0,'normal-user frontend test')
     def test_frontend_delegates_to_existing_backend(self):
@@ -136,6 +176,10 @@ class LauncherTests(unittest.TestCase):
             self.assertNotIn('--ram-mib',argv); self.assertNotIn('--cpus',argv)
             self.assertEqual(argv[-3:],['%s','a; $(id)',''])
             mount=argv[argv.index('--mount-ro')+1]; root=Path(mount.split(':',1)[0])
+            self.assertEqual(mount.split(':',1)[1],n.CONTROL)
+            self.assertIn('--mount-app-ro',argv)
+            self.assertEqual(argv[argv.index('--mount-app-ro')+1],str(Path('/usr/bin/printf').resolve()))
+            self.assertEqual([p.name for p in root.iterdir()],['launch.sh'])
             wrapper=(root/'launch.sh').read_text(); self.assertIn('exec ',wrapper)
             self.assertIn('"$@"',wrapper); self.assertNotIn('a; $(id)',wrapper)
             return 42

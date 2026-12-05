@@ -6,7 +6,7 @@ The embedded host frontend uses Python 3.11+ (standard library only), binutils
 (`readelf`), optional pacman metadata, and the local rootless Podman backend.
 It never runs `ldd`, application scripts, or application binaries on the host.
 The shared runtime is a local image, not a shared running VM. Each launch has
-its own kernel, private data, service endpoints, and copied read-only app tree.
+its own kernel, private data, service endpoints, and live read-only application mounts.
 
 ## Setup
 
@@ -77,7 +77,8 @@ fails closed for unknown sensitive permissions.
 | VEYKERN_FILES | ask, 0, 1; explicit file argument exports are read-only |
 | VEYKERN_FILE_PORTAL | auto, 0, 1; picker capability, not a blanket file grant |
 | VEYKERN_PACKAGE_ASSETS | 1, 0; default 1 for the executable's installed Arch package |
-| VEYKERN_BUNDLE | optional absolute selected application directory under HOME or /opt |
+| VEYKERN_BUNDLE | optional absolute selected application directory under HOME, /opt or a mounted game drive |
+| VEYKERN_APPIMAGE_EXTRACT | 0 by default; 1 explicitly allows guest-side extract-and-run |
 | VEYKERN_LOADER | guest (default), host (experimental explicit glibc loader) |
 | VEYKERN_FORWARD_ENV | comma-separated explicitly permitted additional variable names |
 
@@ -98,7 +99,11 @@ Deny once, Always deny; the safe default is deny. The host chooses the applicati
 label and canonical executable, not the guest. The JSON permission store is
 mode 0600, locked and atomically replaced in the private config directory.
 Remembered grants are bound conservatively to the canonical application key,
-staged file-content fingerprint, local image ID, loader and forwarded environment.
+application mount metadata fingerprint, local image ID, loader and forwarded environment.
+The fingerprint includes path, inode, device, size, mode, mtime and ctime; it is
+not a cryptographic content measurement or a frozen snapshot. Ordinary updates
+invalidate remembered decisions. Files can change on the host while the VM runs;
+this preview assumes the host user and installation directories are trusted.
 Generic interpreters, scripts and guest-image commands also bind the exact
 arguments. Updates or changed wrapper invocation can prompt again. The
 app name/icon and window app_id are presentation metadata, not authorization.
@@ -146,29 +151,63 @@ guest portal frontend and a VM-aware host broker. The picker is opt-in in the
 raw CLI; the high-level launcher enables it for graphical sessions unless
 `VEYKERN_FILE_PORTAL=0` or `VEYKERN_FILES=0`.
 
-## Native loader limitations
+## Live application mounts (zero payload staging)
 
-The frontend resolves the target from host PATH, copies the selected executable
-and recursively inspects ELF DT_NEEDED, RPATH/RUNPATH and local ldconfig cache
-without executing it. It copies selected package assets or an explicit bundle,
-retaining relative structure under `/opt/veykern/launch/root`. The default
-loader uses the runtime glibc and graphics libraries to keep guest virtual
-GPU drivers paired with the guest kernel. `VEYKERN_LOADER=host` uses a copied
-glibc loader with explicit library paths, which can affect `/proc/self/exe`.
-Native guest ABI/version compatibility is still required. This is a conservative
-resolver, not a complete glibc loader implementation: inherited RPATH rules,
-all token expansions, dlopen plugins, 32-bit runtime support, relocatability,
-absolute host resource paths, Steam Runtime/Proton wrappers, and arbitrary
-child executables are not guaranteed. No broad host `/usr` overlay is used.
-Shell scripts with shebangs run with guest interpreters. Type-2 AppImages use
-extract-and-run inside the guest, where runtime support and dependencies permit.
-The AppImage runtime is never executed on the host. Arbitrary host launchers
-can invoke the interface, but compatibility with any particular launcher is
-not validated or promised. The temporary per-launch app tree is removed after
-normal exit, not a persistent content-addressed cache; staging limits are 2 GiB
-and 20,000 files. An explicit directory share can expose all of its descendants;
-select only intended data. Full host filesystem isolation remains subject to
-existing VirtIO-FS and VMM security boundaries.
+The native launcher resolves executable and ELF metadata without running the
+program on the host. It exports individual selected package files and resolved
+libraries using read-only OCI bind mounts through the existing krun VirtioFS
+root filesystem. The relocated tree remains `/opt/veykern/launch/root`.
+A separate small private mount at `/opt/veykern/launch/control` contains the
+launch script only. There is no application data copy, reflink, hardlink or
+persistent payload cache. The old 2 GiB staging limit is removed. Individual
+exports are capped at 512 mounts and a bounded argument list; large installed
+packages may need a selected application bundle. No implicit whole-system mount
+or writable installation export is introduced.
+
+For portable applications or games, select the installation directory once
+with a profile or `VEYKERN_BUNDLE`. The executable must be inside the bundle:
+
+```sh
+VEYKERN_BUNDLE="$HOME/Games/Example" VEYKERN_NETWORK=1 \
+    veykern -- "$HOME/Games/Example/example"
+```
+
+The whole selected directory is one read-only bind mount; external ELF
+libraries are additional individual mounts. The resolver walks metadata and
+indexes candidate shared libraries without reading large data archives. The
+actual executable dependency closure is still inspected with readelf. The
+bundle is the explicit authorization to expose its contents, not a document
+portal. Select only application data, never a library root or the whole home.
+HOME, /opt, and selected directories under /mnt, /media and /run/media are
+supported. The frontend rejects special files, privileged files, external or
+absolute symlinks, credential directory names and different-device descendants.
+It is not a race-free filesystem snapshot or mount namespace auditor; direct
+low-level `--mount-bundle-ro` callers are responsible for the chosen subtree.
+With CWD enabled the launcher uses the current directory inside the bundle, or
+the target executable's directory; `VEYKERN_CWD=0` keeps a private working
+directory. Explicit arguments inside the bundle are translated to the existing
+mount rather than duplicated. Private saves and configuration continue to use
+the existing persistent volume. Programs that must write into their installation
+are not transparently supported yet (copy-on-write upper layer is future work).
+
+The runtime glibc and GPU libraries remain the default. The resolver avoids
+selecting host GPU drivers in its ELF closure; a full explicitly mounted bundle
+can contain its own libraries and RPATHs, so driver/ABI compatibility must still
+be tested. `VEYKERN_LOADER=host` selects an explicit mounted glibc loader. Scripts
+use guest interpreters. Type-2 AppImages are mounted as original files and run
+with their own guest FUSE runtime by default, requiring guest FUSE support;
+`VEYKERN_APPIMAGE_EXTRACT=1` is an explicit opt-in to extraction inside the guest
+and can consume extra storage. Nothing is silently extracted on the host.
+The static resolver is not a complete glibc loader: dlopen plugin dependencies,
+32-bit support, absolute host resource paths, arbitrary child executables, and
+complex launcher/Proton wrappers remain incomplete. No launcher-specific
+compatibility is claimed. No persistent metadata cache is implemented yet.
+
+Read-only enforcement and actual file visibility must be validated in the real
+VM. The existing crun mount namespace must remain in place; libkrun alone does
+not isolate arbitrary host directory shares. No DAX or zero-copy RAM claim is
+made. The file-picker portal still intentionally transfers a user-selected file
+(up to 64 MiB); this is independent of application installation mounts.
 
 References:
 - https://specifications.freedesktop.org/desktop-entry/latest-single/
@@ -176,3 +215,4 @@ References:
 - https://docs.appimage.org/user-guide/troubleshooting/fuse.html
 - https://flatpak.github.io/xdg-desktop-portal/docs/security-model.html
 - https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Documents.html
+- https://github.com/libkrun/libkrun/blob/main/docs/security-model.md
