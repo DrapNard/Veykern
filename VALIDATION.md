@@ -3,7 +3,7 @@
 This snapshot contains original Rust source, design documents, tests, shell
 scripts and a local Arch packaging template. No binary is included.
 
-Performed in the authoring environment:
+Checks recorded for the initial snapshot:
 
 - Shell syntax checks for all three scripts and the PKGBUILD (`bash -n`).
 - TOML parsing for Cargo.toml and Cargo.lock.
@@ -11,12 +11,12 @@ Performed in the authoring environment:
 - Verification of 11 relative Markdown links.
 - Test creation and inspection of the local package tarball layout.
 
-Not performed: Rust compilation, rustfmt, Clippy, Rust unit and integration test
-execution, package installation, Podman execution, KVM boot, networking and mount
-isolation validation, GPU benchmarks, Steam/Proton, VR or anti-cheat validation.
-The environment has no Rust toolchain, Podman or KVM device. The first target
-machine step is `cargo fmt`, followed by `scripts/check.sh`; formatting and code
-corrections may be necessary. Do not treat the presence of CI as a passing run.
+At that snapshot, Rust compilation, rustfmt, Clippy, Rust unit and integration
+tests, package installation, Podman execution, KVM boot, networking and mount
+isolation validation, GPU benchmarks, Steam/Proton, VR and anti-cheat validation
+had not been performed. The authoring environment then had no Rust toolchain,
+Podman or KVM device. Later checks are recorded below; do not treat the presence
+of CI as a passing run.
 
 The `trusted` mode is reserved and deliberately unavailable. Only the native and
 krun CLI integration paths are implemented, and both require real Linux tests.
@@ -106,3 +106,27 @@ symlinks only in the test fixture to model the layout; production uses OCI bind
 mounts. Rust plan tests cover read-only targets and invalid/overlapping exports.
 Actual krun guest mounts, enforcement and large real-game compatibility require
 validation on the target machine. No performance or DAX claim is made.
+
+### Session v2 preview
+
+Local tests cover frontend policy and automatic bundle selection, denial before
+recording, the bounded host-service wire protocol over Unix sockets, capture
+demand transitions, and a headless bootstrap with a real private D-Bus session
+and literal argv. The legacy guest wrapper mocks still pass. The actual Rust
+compilation, KVM, guest OverlayFS/UID mapping, PipeWire and desktop portal
+activation have not been tested in this environment.
+
+### Local CI validation — 2026-12-08
+
+The current source passed the CI commands locally: six Vulkan parser cases;
+Wayland, VSOCK, audio and native preview guest checks; 17 native launcher tests;
+11 file portal tests; five Session v2 tests; `cargo fmt --check`; Clippy with
+warnings denied; all Rust unit and integration tests; and a locked release
+build. Clippy initially identified a collapsible conditional in
+`src/model.rs`; the equivalent condition was simplified and the full check
+script then passed.
+
+This does not validate building the runtime Containerfile or running the new
+session against krun/KVM, guest OverlayFS and UID switching, real PipeWire,
+activated desktop portals, or a full host compositor workload. Those remain
+target-machine checks.

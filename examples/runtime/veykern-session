@@ -1,0 +1,148 @@
+#!/bin/bash
+# Guest-only bootstrap. Host capabilities and original application mounts stay unchanged.
+set -euo pipefail
+fail() { printf 'veykern session: %s\n' "$*" >&2; exit 2; }
+
+if [[ ${1:-} == --application ]]; then
+    shift
+    if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+        vars=(XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE)
+        [[ -z ${WAYLAND_DISPLAY:-} ]] || vars+=(WAYLAND_DISPLAY)
+        [[ -z ${DISPLAY:-} ]] || vars+=(DISPLAY)
+        dbus-update-activation-environment "${vars[@]}" || echo 'veykern: cannot update guest D-Bus display environment' >&2
+    fi
+    if [[ ${VEYKERN_XDG_PORTALS:-0} == 1 ]]; then export GTK_USE_PORTAL=1; fi
+    exec /bin/sh "$@"
+fi
+
+if [[ ${1:-} == --desktop ]]; then
+    shift
+    display=$1; shift
+    children=()
+    cleanup() {
+        trap - EXIT INT TERM HUP
+        local pid
+        for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done
+        for pid in "${children[@]}"; do wait "$pid" 2>/dev/null || true; done
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    if [[ $display == 0 ]]; then
+        /usr/local/bin/veykern-session --application "$@" &
+        children+=("$!")
+        wait "$!"; exit "$?"
+    fi
+    if [[ ${VEYKERN_PLAYBACK:-0} == 1 || ${VEYKERN_MICROPHONE:-0} == 1 ]]; then
+        socket="$XDG_RUNTIME_DIR/pulse.sock"
+        export PULSE_RUNTIME_PATH="$XDG_RUNTIME_DIR/pulse-runtime" PULSE_STATE_PATH="$XDG_RUNTIME_DIR/pulse-state"
+        mkdir -m700 "$PULSE_RUNTIME_PATH" "$PULSE_STATE_PATH"
+        modules=()
+        mic_fifo="$XDG_RUNTIME_DIR/microphone.fifo"
+        if [[ ${VEYKERN_MICROPHONE:-0} == 1 ]]; then
+            modules+=(-L "module-pipe-source file=$mic_fifo source_name=veykern-mic rate=48000 channels=1 format=s16le")
+        fi
+        pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit=yes \
+            --disallow-module-loading=yes --disable-shm=yes --use-pid-file=no --log-target=stderr -n \
+            -L "module-native-protocol-unix socket=$socket auth-anonymous=1 auth-cookie-enabled=0" \
+            -L 'module-null-sink sink_name=veykern rate=48000 channels=2 format=s16le' "${modules[@]}" &
+        pulse_pid=$!; children+=("$pulse_pid")
+        export PULSE_SERVER="unix:$socket" PULSE_SINK=veykern
+        for ((i=0;i<100;i++)); do
+            if pactl info >/dev/null 2>&1; then break; fi
+            kill -0 "$pulse_pid" 2>/dev/null || fail 'PulseAudio exited during startup'
+            sleep 0.1
+        done
+        pactl info >/dev/null || fail 'PulseAudio startup timed out'
+        if [[ ${VEYKERN_PLAYBACK:-0} == 1 ]]; then
+            fifo="$XDG_RUNTIME_DIR/pcm.fifo"
+            mkfifo -m600 "$fifo"
+            parec --device=veykern.monitor --raw --rate=48000 --channels=2 --format=s16le --latency-msec=20 >"$fifo" &
+            children+=("$!")
+            socat -u STDIN VSOCK-CONNECT:2:41001 <"$fifo" &
+            children+=("$!")
+        fi
+        if [[ ${VEYKERN_MICROPHONE:-0} == 1 ]]; then
+            test -p "$mic_fifo" || fail 'microphone source FIFO missing'
+            export PULSE_SOURCE=veykern-mic
+            pactl set-default-source veykern-mic
+            /usr/bin/python3 -I /usr/local/lib/veykern/microphone.py "$mic_fifo" &
+            children+=("$!")
+        fi
+    fi
+    x11=()
+    [[ ${VEYKERN_XWAYLAND:-0} != 1 ]] || x11+=(--xwls)
+    waypipe --no-gpu --compress lz4 --vsock --socket 2:41000 --display wayland-veykern "${x11[@]}" \
+        server -- /usr/local/bin/veykern-session --application "$@" </dev/null &
+    app_pid=$!; children+=("$app_pid")
+    finished=''; status=0
+    wait -n -p finished "${children[@]}" || status=$?
+    if [[ ${finished:-} == "$app_pid" ]]; then exit "$status"; fi
+    # A transport may disappear a few ticks before the application exits.
+    for ((i=0;i<20;i++)); do
+        if ! kill -0 "$app_pid" 2>/dev/null; then
+            status=0; wait "$app_pid" || status=$?; exit "$status"
+        fi
+        sleep 0.05
+    done
+    fail 'guest desktop service exited before the application'
+fi
+
+# The generated arguments are literal argv, not guest-supplied host instructions.
+namespace=0
+if [[ ${1:-} == --mount-namespace ]]; then namespace=1; shift; fi
+[[ $# -ge 6 ]] || fail 'missing bootstrap arguments'
+display=$1; uid=$2; portals=$3; lower=$4; cow_mib=$5; script=$6; shift 6
+[[ $display == 0 || $display == 1 ]] || fail 'invalid display flag'
+[[ $uid == 0 || $uid == 1000 ]] || fail 'unsupported guest UID'
+[[ $portals == 0 || $portals == 1 ]] || fail 'invalid portal flag'
+[[ $cow_mib =~ ^[0-9]{2,5}$ ]] && (( 10#$cow_mib >= 16 && 10#$cow_mib <= 65536 )) || fail 'invalid COW budget'
+[[ $script == /opt/veykern/launch/control/launch.sh ]] || fail 'invalid control script'
+if [[ $lower != - ]]; then
+    [[ $lower == /opt/veykern/launch/root/* && $lower != *:* && $lower != *,* && $lower != *$'\n'* && -d $lower ]] || fail 'invalid overlay lower directory'
+    if [[ $namespace == 0 ]]; then
+        # All mounts below occur INSIDE the VM in a new guest mount namespace.
+        exec unshare --mount --propagation private -- /usr/local/bin/veykern-session --mount-namespace "$display" "$uid" "$portals" "$lower" "$cow_mib" "$script" "$@"
+    fi
+    cow=$(mktemp -d /tmp/veykern-cow.XXXXXX)
+    mount -t tmpfs -o "mode=0700,nosuid,nodev,size=${cow_mib}m" tmpfs "$cow" || fail 'guest tmpfs unavailable; no writable fallback'
+    mkdir -m700 "$cow/upper" "$cow/work"
+    mount -t overlay -o "nosuid,nodev,lowerdir=$lower,upperdir=$cow/upper,workdir=$cow/work" overlay "$lower" || fail 'guest OverlayFS unavailable; original installation remains read-only'
+    [[ $(findmnt -n -o FSTYPE --target "$lower") == overlay ]] || fail "overlay mount verification failed"
+    echo "veykern: guest session COW overlay active (${cow_mib} MiB upper bound)" >&2
+fi
+
+unset DISPLAY WAYLAND_SOCKET WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS PULSE_SERVER PULSE_COOKIE PULSE_SOURCE
+umask 077
+if [[ -L /etc/machine-id ]]; then dbus-uuidgen --ensure=/run/veykern-machine-id; fi
+session=$(mktemp -d /tmp/veykern-session.XXXXXX)
+# Only this small generated script is copied; no binary/library/asset is copied.
+install -m700 "$script" "$session/launch.sh"
+if [[ ${HOME:-} == /var/lib/veykern ]]; then
+    if [[ $uid == 1000 ]]; then
+        # This is the workload's dedicated private volume, not any host HOME export.
+        home=/var/lib/veykern/user-1000
+        install -d -m700 -o1000 -g1000 "$home"
+        # Fail explicitly if the parent volume is not traversable by the new UID.
+    else home=$HOME; fi
+else
+    home="$session/home"; mkdir -m700 "$home"
+fi
+mkdir -m700 "$session/runtime"
+export HOME="$home" XDG_RUNTIME_DIR="$session/runtime"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+export VEYKERN_SESSION_READY=1 VEYKERN_XDG_PORTALS="$portals"
+export XDG_CURRENT_DESKTOP=VeykernLocal XDG_SESSION_TYPE=wayland
+if [[ $portals == 1 ]]; then export XDG_CURRENT_DESKTOP=Veykern; fi
+if [[ $display == 0 ]]; then unset XDG_SESSION_TYPE; fi
+if [[ $uid == 1000 ]]; then
+    chown 1000:1000 "$session" "$session/launch.sh" "$session/runtime"
+    if [[ $home == "$session/home" ]]; then chown 1000:1000 "$home"; fi
+    USER=$(getent passwd 1000 | cut -d: -f1); export USER LOGNAME="$USER"
+    if [[ $lower != - ]]; then chown 1000:1000 "$lower" || fail "cannot prepare private overlay owner"; fi
+    # No host UID mapping or capabilities are changed. Fail closed if guest UID switch fails.
+    exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs --inh-caps=-all --ambient-caps=-all --bounding-set=-all -- \
+        dbus-run-session -- /usr/local/bin/veykern-session --desktop "$display" "$session/launch.sh" "$@"
+fi
+exec dbus-run-session -- /usr/local/bin/veykern-session --desktop "$display" "$session/launch.sh" "$@"

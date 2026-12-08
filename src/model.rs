@@ -464,10 +464,10 @@ impl WorkloadSpec {
         if self.wayland_vsock && (!self.wayland || self.runtime.is_none() || !self.ephemeral) {
             return Err("Wayland VSOCK requires --display wayland-vsock, an explicit patched --runtime and --ephemeral".into());
         }
-        if self.wayland {
-            if self.mode != Mode::Isolated || self.detach || self.tty || self.command.is_empty() {
-                return Err("Wayland requires isolated mode, an explicit command, foreground execution and no tty".into());
-            }
+        if self.wayland
+            && (self.mode != Mode::Isolated || self.detach || self.tty || self.command.is_empty())
+        {
+            return Err("Wayland requires isolated mode, an explicit command, foreground execution and no tty".into());
         }
         if self.services.playback && !self.wayland_vsock {
             return Err("--audio requires --display wayland-vsock".into());

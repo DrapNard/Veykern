@@ -1,6 +1,17 @@
 # Shared guest userspace; the host application tree is exported separately.
 # Build locally using an already present, trusted Wayland base image.
 FROM localhost/veykern-wayland:dev
+
+# Restore locale sources excluded by the minimal Arch image.
+RUN pacman-key --init && pacman-key --populate archlinux \
+    && for conf in /etc/pacman.conf /etc/pacman.d/*.conf /etc/pacman.conf.d/*.conf; do \
+        if [ -f "$conf" ]; then \
+            sed -i -E '/^[[:space:]]*NoExtract[[:space:]]*=/s@([[:space:]])usr/share/i18n/\*@\1@g' "$conf"; \
+        fi; \
+    done \
+    && pacman -Syu --noconfirm glibc \
+    && test -f /usr/share/i18n/locales/fr_FR
+
 RUN pacman -Syu --noconfirm --needed \
     bash coreutils python waypipe socat pulseaudio libpulse dbus mesa mesa-utils \
     vulkan-virtio vulkan-tools xorg-xwayland xwayland-satellite xorg-xeyes \
@@ -30,3 +41,22 @@ RUN pacman -Syu --noconfirm --needed \
 RUN pacman -Syu --noconfirm --needed \
     nss nspr p11-kit ca-certificates ca-certificates-mozilla \
     && pacman -Scc --noconfirm
+
+# Guest session v2. Keep the existing runtime and cryptography package fixes.
+RUN pacman -Syu --noconfirm --needed \
+    util-linux shadow glibc python-gobject python-dbus xdg-desktop-portal \
+    xdg-desktop-portal-gtk nss nspr p11-kit ca-certificates ca-certificates-mozilla \
+    && pacman -Scc --noconfirm \
+    && (getent group 1000 >/dev/null || groupadd -g 1000 veykern) \
+    && (getent passwd 1000 >/dev/null || useradd -u 1000 -g 1000 -M -s /bin/bash veykern) \
+    && localedef -i en_US -f UTF-8 en_US.UTF-8 \
+    && localedef -i fr_FR -f UTF-8 fr_FR.UTF-8
+COPY examples/runtime/veykern-session /usr/local/bin/veykern-session
+COPY examples/runtime/microphone.py examples/runtime/portal_backend.py /usr/local/lib/veykern/
+COPY examples/runtime/veykern.portal /usr/share/xdg-desktop-portal/portals/veykern.portal
+COPY examples/runtime/veykern-portals.conf examples/runtime/veykernlocal-portals.conf /usr/share/xdg-desktop-portal/
+COPY examples/runtime/org.freedesktop.impl.portal.desktop.veykern.service /usr/share/dbus-1/services/
+RUN chmod 0755 /usr/local/bin/veykern-session \
+    && printf '#!/bin/sh\nexec /usr/bin/python3 -I /usr/local/lib/veykern/file_portal.py notify "$@"\n' > /usr/local/bin/veykern-notify \
+    && printf '#!/bin/sh\nexec /usr/bin/python3 -I /usr/local/lib/veykern/file_portal.py open-uri "$@"\n' > /usr/local/bin/veykern-open-uri \
+    && chmod 0755 /usr/local/bin/veykern-notify /usr/local/bin/veykern-open-uri

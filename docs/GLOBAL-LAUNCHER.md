@@ -216,3 +216,8 @@ References:
 - https://flatpak.github.io/xdg-desktop-portal/docs/security-model.html
 - https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Documents.html
 - https://github.com/libkrun/libkrun/blob/main/docs/security-model.md
+
+The newer [Session v2 preview](SESSION-V2.md) describes the opt-in guest
+copy-on-write layer, UID 1000, on-demand microphone consent, restricted host
+service requests and automatic bundle discovery. It supersedes the earlier
+static microphone/session startup descriptions when enabled.

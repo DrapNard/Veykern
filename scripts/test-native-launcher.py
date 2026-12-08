@@ -171,7 +171,9 @@ class LauncherTests(unittest.TestCase):
     @unittest.skipIf(os.getuid()==0,'normal-user frontend test')
     def test_frontend_delegates_to_existing_backend(self):
         os.environ.update(VEYKERN_DISPLAY='0',VEYKERN_NETWORK='0',VEYKERN_PERSIST='0',VEYKERN_PACKAGE_ASSETS='0',VEYKERN_CWD='0')
-        def execute(argv):
+        def execute(argv,extra):
+            self.assertEqual(extra,{})
+            self.assertIn("/usr/local/bin/veykern-session",argv)
             self.assertEqual(argv[1],'run'); self.assertIn('--ephemeral',argv); self.assertNotIn('--network',argv)
             self.assertNotIn('--ram-mib',argv); self.assertNotIn('--cpus',argv)
             self.assertEqual(argv[-3:],['%s','a; $(id)',''])
@@ -186,6 +188,56 @@ class LauncherTests(unittest.TestCase):
         with patch.object(n,'runtime_path',return_value='/usr/bin/false'),patch.object(n,'image_id',return_value='a'*64),patch.object(n,'supervise',side_effect=execute):
             self.assertEqual(n.launch('/usr/bin/veykern',['printf','%s','a; $(id)','']),42)
         self.assertFalse(list((self.home/'.veykern-stage').glob('launch-*')))
+
+    def test_auto_bundle_detection_and_explicit_override(self):
+        game=self.home/'Games'/'Title'; game.mkdir(parents=True)
+        exe=game/'play'; exe.write_text('#!/bin/sh\nexit 0\n'); exe.chmod(0o700)
+        self.assertEqual(n.detect_bundle(exe),game)
+        cfg=n.settings(); self.assertEqual(n.selected_bundle(cfg,exe,exe),(game,True))
+        cfg['auto_bundle']='0'; self.assertEqual(n.selected_bundle(cfg,exe,exe),(None,False))
+        cfg['bundle']=str(game); self.assertEqual(n.selected_bundle(cfg,exe,exe),(game,False))
+        unrelated=self.home/'documents'; unrelated.mkdir(); other=unrelated/'play'; other.write_text('x')
+        self.assertIsNone(n.detect_bundle(other))
+        steam=self.home/'.local/share/Steam/steamapps/common/OtherGame'; steam.mkdir(parents=True)
+        app=steam/'game'; app.touch()
+        self.assertEqual(n.detect_bundle(app),steam)
+
+    def test_session_options_validation(self):
+        for name,value in [('VEYKERN_GUEST_UID','1'),('VEYKERN_COW_MIB','15'),('VEYKERN_XDG_PORTALS','yes')]:
+            with patch.dict(os.environ,{name:value}):
+                with self.assertRaises(n.LaunchError): n.settings()
+        with patch.dict(os.environ,{'VEYKERN_COW':'1','VEYKERN_AUTO_BUNDLE':'0'}):
+            with self.assertRaises(n.LaunchError): n.launch('/usr/bin/veykern',['printf'],True)
+        with patch.dict(os.environ,{'VEYKERN_SESSION_V2':'0','VEYKERN_GUEST_UID':'1000'}):
+            with self.assertRaises(n.LaunchError): n.launch('/usr/bin/veykern',['printf'],True)
+
+    @unittest.skipIf(os.getuid()==0,'normal-user frontend test')
+    def test_microphone_gate_deferred_and_host_only(self):
+        os.environ.update(VEYKERN_DISPLAY='1',VEYKERN_NETWORK='0',VEYKERN_AUDIO='0',VEYKERN_GPU='0',VEYKERN_CWD='0',VEYKERN_PERSIST='0',VEYKERN_PACKAGE_ASSETS='0',WAYLAND_DISPLAY='mock')
+        def execute(argv,extra):
+            self.assertIn('--microphone',argv)
+            self.assertIn('--file-portal',argv)
+            self.assertEqual(json.loads(extra['VEYKERN_HOST_MIC_GATE'])['mode'],'ask')
+            self.assertNotIn('VEYKERN_HOST_MIC_GATE',' '.join(argv))
+            self.assertNotIn('VEYKERN_HOST_PORTAL_POLICY',' '.join(argv))
+            return 42
+        with patch.object(n,'runtime_path',return_value='/usr/bin/false'),patch.object(n,'image_id',return_value='a'*64),patch.object(n,'supervise',side_effect=execute),patch.object(n,'prompt_permission',side_effect=AssertionError('premature permission prompt')):
+            self.assertEqual(n.launch('/usr/bin/veykern',['printf','hello']),42)
+
+    def test_mic_gate_denial_does_not_launch_recorder(self):
+        data={'app':{'name':'Test'},'path':'/app','stable':'a'*64,'fingerprint':'b'*64,'mode':'ask'}
+        with patch.dict(os.environ,{'VEYKERN_HOST_MIC_GATE':json.dumps(data)}),patch.object(n.Policy,'allow',return_value=False),patch.object(n.os,'execve',side_effect=AssertionError('recorded before permission')),patch.object(n.signal,'signal'),patch.object(n,'MIC_GATE_ACTIVE',False):
+            self.assertEqual(n.mic_gate(),77)
+
+    def test_graphical_cancel_requests_owned_backend_cleanup(self):
+        import signal,sys,threading
+        code="import os,pathlib,time; p=pathlib.Path(os.environ['VEYKERN_HOST_STOP_FILE']); end=time.monotonic()+5\nwhile not p.exists() and time.monotonic()<end: time.sleep(.025)\nraise SystemExit(128+int(p.read_text()) if p.exists() else 9)"
+        timer=threading.Timer(.5,lambda:os.kill(os.getpid(),signal.SIGINT)); timer.start()
+        try:
+            self.assertEqual(n.supervise([sys.executable,'-c',code,'--display','wayland-vsock']),130)
+        finally:
+            timer.cancel(); timer.join()
+        self.assertFalse(list((self.home/'.veykern-stage').glob('cancel-*')))
 
     def test_plan_no_side_effects(self):
         with contextlib.redirect_stdout(io.StringIO()) as out,patch.object(n,'prompt_permission',side_effect=AssertionError('unexpected prompt')):

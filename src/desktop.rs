@@ -262,8 +262,23 @@ mod unix {
         }
     }
 
+    // Only the native host frontend can create this marker, outside guest exports.
+    fn requested_stop() -> Option<u8> {
+        let marker = std::env::var_os("VEYKERN_HOST_STOP_FILE")?;
+        let signal = fs::read_to_string(marker).ok()?;
+        match signal.trim() {
+            "1" => Some(129),
+            "2" => Some(130),
+            "15" => Some(143),
+            _ => None,
+        }
+    }
+
     fn supervise_vsock(client: &mut ManagedChild, guest: &mut ManagedChild) -> Result<u8, String> {
         loop {
+            if let Some(code) = requested_stop() {
+                return Ok(code);
+            }
             if let Some(status) = guest.0.try_wait().map_err(describe)? {
                 return Ok(status_code(status));
             }
@@ -276,32 +291,40 @@ mod unix {
 
     struct AudioBridge {
         capture: bool,
+        lazy: bool,
         listener: Option<std::os::unix::net::UnixListener>,
         playback: Option<ManagedChild>,
         deadline: Instant,
+        next_request: Instant,
+        requests: u32,
     }
 
     impl AudioBridge {
-        fn bind(path: &Path, capture: bool) -> Result<Self, String> {
+        fn bind(path: &Path, capture: bool, lazy: bool) -> Result<Self, String> {
             let listener = std::os::unix::net::UnixListener::bind(path).map_err(describe)?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(describe)?;
             listener.set_nonblocking(true).map_err(describe)?;
             Ok(Self {
                 capture,
+                lazy,
                 listener: Some(listener),
                 playback: None,
                 deadline: Instant::now() + Duration::from_secs(30),
+                next_request: Instant::now(),
+                requests: 0,
             })
         }
 
         fn tick(&mut self) -> Result<(), String> {
             if let Some(player) = &mut self.playback {
                 if let Some(status) = player.0.try_wait().map_err(describe)? {
-                    if !status.success() {
-                        return Err(format!(
-                            "audio {} exited: {status}",
-                            if self.capture { "capture" } else { "playback" }
-                        ));
+                    if self.lazy {
+                        // Denial, application stop, or host recorder exit ends only this recording.
+                        self.playback = None;
+                        self.next_request = Instant::now() + Duration::from_secs(2);
+                    } else if !status.success() {
+                        let direction = if self.capture { "capture" } else { "playback" };
+                        return Err(format!("audio {direction} exited: {status}"));
                     }
                 }
                 return Ok(());
@@ -309,13 +332,25 @@ mod unix {
             let listener = self.listener.as_ref().ok_or("audio listener missing")?;
             match listener.accept() {
                 Ok((stream, _)) => {
+                    if self.lazy && (self.requests >= 16 || Instant::now() < self.next_request) {
+                        // Dropping the connection denies it without opening host audio.
+                        return Ok(());
+                    }
                     stream.set_nonblocking(false).map_err(describe)?;
-                    // Only raw PCM crosses this endpoint. Capture is a separate explicit permission.
                     let fd: OwnedFd = stream.into();
-                    let mut command = Command::new("pw-cat");
-                    if self.capture {
-                        command
-                            .args([
+                    let mut command = if self.lazy {
+                        let mut gate = Command::new("/usr/bin/python3");
+                        gate.args([
+                            "-I",
+                            "-c",
+                            include_str!("native_launcher.py"),
+                            "--internal-mic-gate",
+                        ]);
+                        gate
+                    } else {
+                        let mut recorder = Command::new("pw-cat");
+                        if self.capture {
+                            recorder.args([
                                 "--record",
                                 "--raw",
                                 "--rate=48000",
@@ -323,12 +358,9 @@ mod unix {
                                 "--format=s16",
                                 "--latency=30ms",
                                 "-",
-                            ])
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::from(fd));
-                    } else {
-                        command
-                            .args([
+                            ]);
+                        } else {
+                            recorder.args([
                                 "--playback",
                                 "--raw",
                                 "--rate=48000",
@@ -336,21 +368,30 @@ mod unix {
                                 "--format=s16",
                                 "--latency=30ms",
                                 "-",
-                            ])
-                            .stdin(Stdio::from(fd))
-                            .stdout(Stdio::null());
+                            ]);
+                        }
+                        recorder
+                    };
+                    if self.capture {
+                        command.stdin(Stdio::null()).stdout(Stdio::from(fd));
+                    } else {
+                        command.stdin(Stdio::from(fd)).stdout(Stdio::null());
                     }
                     let player = command
                         .stderr(Stdio::inherit())
                         .spawn()
-                        .map_err(|error| format!("cannot launch pw-cat: {error}"))?;
+                        .map_err(|error| format!("cannot launch audio bridge: {error}"))?;
                     self.playback = Some(ManagedChild(player));
-                    self.listener = None;
+                    if self.lazy {
+                        self.requests += 1;
+                    } else {
+                        self.listener = None;
+                    }
                     Ok(())
                 }
                 Err(error)
                     if error.kind() == io::ErrorKind::WouldBlock
-                        && Instant::now() < self.deadline =>
+                        && (self.lazy || Instant::now() < self.deadline) =>
                 {
                     Ok(())
                 }
@@ -362,20 +403,52 @@ mod unix {
         }
     }
 
+    impl Drop for AudioBridge {
+        fn drop(&mut self) {
+            // A gate may still own a host permission dialog. Give its signal handler time to reap it.
+            if self.lazy {
+                if let Some(player) = &mut self.playback {
+                    if !matches!(player.0.try_wait(), Ok(Some(_))) {
+                        let _ = Command::new("/usr/bin/kill")
+                            .arg("-TERM")
+                            .arg(player.0.id().to_string())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                        let _ = wait_until(player, Duration::from_secs(2));
+                    }
+                }
+            }
+        }
+    }
+
     fn supervise_audio(
         client: &mut ManagedChild,
         guest: &mut ManagedChild,
         audio: &mut [AudioBridge],
     ) -> Result<u8, String> {
         loop {
+            if let Some(code) = requested_stop() {
+                return Ok(code);
+            }
             if let Some(status) = guest.0.try_wait().map_err(describe)? {
                 return Ok(status_code(status));
             }
             if let Some(status) = client.0.try_wait().map_err(describe)? {
+                if let Some(guest_status) = wait_until(guest, SHUTDOWN).map_err(describe)? {
+                    return Ok(status_code(guest_status));
+                }
                 return Err(format!("Waypipe client exited before guest: {status}"));
             }
             for bridge in audio.iter_mut() {
-                bridge.tick()?;
+                if let Err(error) = bridge.tick() {
+                    if let Some(status) =
+                        wait_until(guest, Duration::from_secs(2)).map_err(describe)?
+                    {
+                        return Ok(status_code(status));
+                    }
+                    return Err(error);
+                }
             }
             thread::sleep(POLL);
         }
@@ -455,10 +528,28 @@ mod unix {
         let _portal = start_file_portal(plan, &session.0)?;
         let mut audio = Vec::new();
         if plan.audio_playback {
-            audio.push(AudioBridge::bind(&session.0.join("audio.sock"), false)?);
+            audio.push(AudioBridge::bind(
+                &session.0.join("audio.sock"),
+                false,
+                false,
+            )?);
         }
         if plan.microphone {
-            audio.push(AudioBridge::bind(&session.0.join("microphone.sock"), true)?);
+            // The command begins after the fixed image and shell bridge arguments.
+            let lazy = plan
+                .args
+                .iter()
+                .position(|arg| arg == "--")
+                .and_then(|index| plan.args.get(index + 5))
+                .is_some_and(|arg| arg == "/usr/local/bin/veykern-session");
+            if lazy && std::env::var_os("VEYKERN_HOST_MIC_GATE").is_none() {
+                return Err("missing host microphone policy for the new guest session".into());
+            }
+            audio.push(AudioBridge::bind(
+                &session.0.join("microphone.sock"),
+                true,
+                lazy,
+            )?);
         }
         let mut guest = ManagedChild(
             Command::new("podman")
@@ -467,6 +558,9 @@ mod unix {
                 .arg(&cidfile)
                 .arg(format!("--volume={path}:/run/veykern-bridge:ro"))
                 .args(&plan.args[2..])
+                .env_remove("VEYKERN_HOST_MIC_GATE")
+                .env_remove("VEYKERN_HOST_PORTAL_POLICY")
+                .env_remove("VEYKERN_HOST_STOP_FILE")
                 .stdin(Stdio::null())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit())

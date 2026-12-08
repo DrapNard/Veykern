@@ -27,3 +27,17 @@ file_portal = "auto"
 # A selected installation directory (one live read-only mount, no payload copy).
 # bundle = "/home/user/Games/Example"
 # appimage_extract = false
+
+# Session v2; rebuild the runtime image after updating Veykern.
+session_v2 = true
+# Recognize per-game directories under ~/Games, /opt and steamapps/common.
+auto_bundle = true
+# Experimental guest-only OverlayFS; ephemeral upper layer bounded in MiB.
+cow = false
+cow_mib = 2048
+# UID 1000 is opt-in until VirtioFS ownership and graphics pass target tests.
+guest_uid = 0
+# Single-file import and notification XDG backend is opt-in (no host save yet).
+xdg_portals = false
+notifications = "ask"
+open_uri = "ask"

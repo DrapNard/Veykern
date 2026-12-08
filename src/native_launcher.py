@@ -32,7 +32,9 @@ DEFAULTS = {'display': 'auto', 'audio': '1', 'microphone': 'ask', 'network': 'as
             'gpu': 'auto', 'opengl': 'auto', 'xwayland': 'auto', 'cpu': 'auto',
             'ram': 'auto', 'persist': '1', 'cwd': 'ask', 'files': 'ask',
             'source': 'host', 'image': 'localhost/veykern-runtime:dev', 'runtime': '',
-            'forward_env': '', 'package_assets': '1', 'loader': 'guest', 'file_portal': 'auto', 'bundle': '', 'appimage_extract': '0'}
+            'forward_env': '', 'package_assets': '1', 'loader': 'guest', 'file_portal': 'auto', 'bundle': '', 'appimage_extract': '0',
+            'auto_bundle': '1', 'cow': '0', 'cow_mib': '2048', 'guest_uid': '0',
+            'notifications': 'ask', 'open_uri': 'ask', 'xdg_portals': '0', 'session_v2': '1'}
 GUEST_ENV = {'LANG', 'LANGUAGE', 'TZ', 'TERM', 'COLORTERM', 'GDK_BACKEND',
              'QT_QPA_PLATFORM', 'QT_SCALE_FACTOR', 'QT_AUTO_SCREEN_SCALE_FACTOR',
              'SDL_VIDEODRIVER', 'SDL_AUDIODRIVER', 'MOZ_ENABLE_WAYLAND', 'GDK_SCALE',
@@ -108,7 +110,7 @@ def settings():
     for k in DEFAULTS:
         if 'VEYKERN_'+k.upper() in os.environ:
             result[k] = os.environ['VEYKERN_'+k.upper()]
-    for k in ('audio','microphone','network','persist','files'):
+    for k in ('audio','microphone','network','persist','files','notifications','open_uri'):
         require(result[k] in ('0','1','ask'), f'{k} must be 0, 1 or ask')
     for k in ('display','xwayland','file_portal'):
         require(result[k] in ('0','1','auto'), f'{k} must be 0, 1 or auto')
@@ -118,6 +120,10 @@ def settings():
     require(result['package_assets'] in ('0','1'), 'package_assets must be 0 or 1')
     require(result['appimage_extract'] in ('0','1'), 'appimage_extract must be 0 or 1')
     require(result['loader'] in ('guest','host'), 'loader must be guest or host')
+    for k in ('auto_bundle','cow','xdg_portals','session_v2'):
+        require(result[k] in ('0','1'), f'{k} must be 0 or 1')
+    require(result['guest_uid'] in ('0','1000'), 'guest_uid must be 0 or 1000 in this preview')
+    require(result['cow_mib'].isascii() and result['cow_mib'].isdecimal() and 16<=int(result['cow_mib'])<=65536, 'cow_mib must be 16..65536')
     for k, low, high in [('cpu',1,16),('ram',128,1048576),('gpu',0,2**32-1)]:
         val=result[k]
         require(val=='auto' or (val.isascii() and val.isdecimal() and low<=int(val)<=high), f'invalid {k} value')
@@ -178,6 +184,40 @@ def bundle_path(path):
                     for base,depth in ((Path('/opt'),1),(Path('/mnt'),2),(Path('/media'),2),(Path('/run/media'),3))),
                 'bundle must be a selected application subdirectory of HOME, /opt or a mounted game drive')
     return path
+
+def detect_bundle(path):
+    """Only recognize conventional per-application directories, never a library root."""
+    if path is None: return None
+    path=path.resolve(strict=True)
+    parts=path.parts
+    candidates=[]
+    for i in range(len(parts)-2):
+        if parts[i:i+2]==('steamapps','common'):
+            candidates.append(Path(*parts[:i+3]))
+    for base in (home()/'Games', Path('/opt')):
+        if path.is_relative_to(base):
+            rel=path.relative_to(base).parts
+            if len(rel)>=2: candidates.append(base/rel[0])
+    # Most-specific root wins; no heuristic based only on the executable parent.
+    for candidate in sorted(candidates,key=lambda x:len(x.parts),reverse=True):
+        try: return bundle_path(candidate)
+        except (LaunchError,OSError): continue
+    return None
+
+
+def selected_bundle(cfg,path,target):
+    if cfg['bundle']:
+        raw=Path(cfg['bundle']).expanduser()
+        require(raw.is_absolute(),'VEYKERN_BUNDLE requires an absolute directory')
+        require(path is not None,'bundle requires a host application')
+        bundle=bundle_path(raw)
+        require(path.is_relative_to(bundle) and target.is_relative_to(bundle),'executable and wrapper target must be inside the selected bundle')
+        return bundle,False
+    if path is not None and cfg['auto_bundle']=='1':
+        bundle=detect_bundle(target)
+        if bundle and path.is_relative_to(bundle): return bundle,True
+    return None,False
+
 
 def file_identity(path):
     st=path.stat()
@@ -246,6 +286,36 @@ def permissions_transaction(change=None):
 def clean_text(value):
     return ''.join(c if c.isprintable() else ' ' for c in value)[:500]
 
+MIC_GATE_ACTIVE=False
+
+def gate_disconnected():
+    if not MIC_GATE_ACTIVE: return False
+    import select
+    poll=select.poll()
+    poll.register(sys.stdout.fileno(),select.POLLHUP|select.POLLERR|select.POLLNVAL|getattr(select,'POLLRDHUP',0))
+    return bool(poll.poll(0))
+
+
+def dialog_run(argv):
+    child=subprocess.Popen(argv,env=host_env(),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+    try:
+        import time
+        deadline=time.monotonic()+120
+        while not gate_disconnected() and time.monotonic()<deadline:
+            try:
+                out,_=child.communicate(timeout=0.25)
+                return subprocess.CompletedProcess(argv,child.returncode,out)
+            except subprocess.TimeoutExpired: continue
+        return subprocess.CompletedProcess(argv,1,'')
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv,1,'')
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try: child.wait(timeout=1)
+            except subprocess.TimeoutExpired: child.kill(); child.wait()
+
+
 def prompt_permission(app, path, resource):
     # Dialog title/name/path are presentation only, not the authorization key.
     import html
@@ -256,10 +326,10 @@ def prompt_permission(app, path, resource):
         if tool('kdialog'):
             args=[tool('kdialog'),'--title','Veykern — Permission request','--menu',html.escape(message)]
             for i,label in enumerate(choices): args.extend([str(i),label])
-            p=subprocess.run(args,env=host_env(),capture_output=True,text=True)
+            p=dialog_run(args)
             if p.returncode==0 and p.stdout.strip() in ('0','1','2','3'): choice=choices[int(p.stdout.strip())]
         elif tool('zenity'):
-            p=subprocess.run([tool('zenity'),'--list','--title=Veykern — Permission request','--text='+html.escape(message),'--column=Decision',*choices],env=host_env(),capture_output=True,text=True)
+            p=dialog_run([tool('zenity'),'--list','--title=Veykern — Permission request','--text='+html.escape(message),'--column=Decision',*choices])
             if p.returncode==0: choice=p.stdout.strip()
     if not choice and not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')) and sys.stdin.isatty():
         print(message+'\n[1] Deny once [2] Always deny [3] Allow once [4] Always allow',file=sys.stderr)
@@ -511,7 +581,7 @@ def runtime_path(cfg):
 
 def create_guest_wrapper(root, command, env, cwd, gpu, opengl):
     lines=['#!/bin/sh','set -eu','umask 077',
-           'if [ "${HOME:-}" != /var/lib/veykern ]; then',
+           'if [ "${VEYKERN_SESSION_READY:-0}" != 1 ] && [ "${HOME:-}" != /var/lib/veykern ]; then',
            '    HOME=$(mktemp -d /tmp/veykern-home.XXXXXX); export HOME',
            '    export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"',
            'fi', 'mkdir -p "$HOME"',
@@ -536,6 +606,12 @@ def launch(backend, argv, preview=False):
     cfg=settings(); args,overrides=resolve_command(argv)
     source=cfg['source']; path=executable(args[0]) if source=='host' else None
     app=desktop_identity(args[0],path)
+    target=simple_exec_target(path) if path else None
+    bundle,auto_bundle=selected_bundle(cfg,path,target)
+    require(cfg['cow']=='0' or bundle is not None,'copy-on-write requires an individual application bundle')
+    v2=cfg['session_v2']=='1'
+    require(v2 or (cfg['cow']=='0' and cfg['guest_uid']=='0' and cfg['xdg_portals']=='0'),'COW, non-root and XDG backend require guest session v2')
+    if cfg['cow']=='1': require('\\' not in str(bundle), 'unsupported overlay mount delimiter')
     stable,_=identity(path,args[0],source,cfg['image'])
     display=cfg['display']=='1' or (cfg['display']=='auto' and bool(os.environ.get('WAYLAND_DISPLAY')))
     gpu=962 if cfg['gpu']=='auto' and any(Path('/dev/dri').glob('renderD*')) else (0 if cfg['gpu']=='auto' else int(cfg['gpu']))
@@ -547,26 +623,18 @@ def launch(backend, argv, preview=False):
     runtime=runtime_path(cfg) if not preview else cfg['runtime'] or '(patched krun)'
     if preview:
         policy=Policy(app,path or args[0],stable,'',True)
-        for k in ('network','microphone','audio','persist'):
+        for k in ('network','microphone','audio','persist','notifications','open_uri'):
             policy.allow(k,cfg[k],k)
         print(json.dumps({'application':app,'executable':str(path or args[0]),'source':source,
             'image':cfg['image'],'runtime':runtime,'display':display,'gpu_flags':gpu,
             'opengl':opengl,'xwayland':xwayland,'cpu':cfg['cpu'],'ram_mib':cfg['ram'],
             'permissions':policy.decisions,'cwd_policy':cfg['cwd'],'files_policy':cfg['files'],
-            'loader':cfg['loader'],'file_portal':cfg['file_portal'],'bundle':cfg['bundle'] or None,'storage':'read-only live mounts','note':'No execution, staging, permission lookup or prompts in app-plan.'},indent=2)); return 0
+            'loader':cfg['loader'],'file_portal':cfg['file_portal'],'bundle':str(bundle) if bundle else None,'auto_bundle':auto_bundle,'guest_uid':int(cfg['guest_uid']),'session_v2':v2,'xdg_portals':cfg['xdg_portals']=='1','storage':'guest tmpfs copy-on-write' if cfg['cow']=='1' else 'read-only live mounts','note':'No execution, staging, permission lookup or prompts in app-plan.'},indent=2)); return 0
     require(os.getuid()!=0,'run Veykern as a normal user, not root')
     image=image_id(cfg['image'])
     with tempfile.TemporaryDirectory(prefix='launch-',dir=private_dir(home()/'.veykern-stage')) as directory:
         root=Path(directory); env=guest_environment(cfg,overrides)
         if source=='host':
-            bundle=None
-            if cfg['bundle']:
-                raw=Path(cfg['bundle']).expanduser()
-                require(raw.is_absolute(),'VEYKERN_BUNDLE requires an absolute directory')
-                bundle=bundle_path(raw)
-                require(path.is_relative_to(bundle),'executable must be inside the selected bundle')
-            target=simple_exec_target(path)
-            if bundle: require(target.is_relative_to(bundle),'wrapper target escapes selected application bundle')
             tree=Tree(root,cfg['loader'],path,bundle)
             package=tree.package(path) if cfg['package_assets']=='1' and not bundle else None
             if bundle: tree.portable_bundle()
@@ -590,15 +658,19 @@ def launch(backend, argv, preview=False):
         invocation=args if source=='guest' or generic or script else []
         fingerprint=hashlib.sha256(json.dumps([fingerprint,image,invocation,env,cfg['loader'],cfg['bundle']],sort_keys=True).encode()).hexdigest()
         policy=Policy(app,path or args[0],stable,fingerprint)
+        if auto_bundle:
+            require(policy.allow('bundle:'+str(bundle),'ask','Read-only application directory '+str(bundle)), 'automatic bundle access denied; set VEYKERN_AUTO_BUNDLE=0 to use individual files')
         options=[backend,'run','--name',(re.sub(r'[^a-z0-9]+','-',Path(args[0]).name.lower()).strip('-')[:28].strip('-') or 'app')+'-'+stable[:12],
                  '--image',image,'--runtime',runtime,'--ephemeral','--process-name',re.sub(r'[^A-Za-z0-9_.-]','_',Path(args[0]).name)[:12] or 'app']
         options+=app_mounts
         # Don't allow a workload to change its own authorization via a guest env value.
         if display: options+=['--display','wayland-vsock']
-        if display and cfg['file_portal']!='0' and cfg['files']!='0': options+=['--file-portal']
+        portal=display and cfg['file_portal']!='0' and any(cfg[k]!='0' for k in ('files','notifications','open_uri'))
+        if portal: options+=['--file-portal']
         if policy.allow('network',cfg['network'],'Network access (internet and reachable local network)'): options+=['--network']
         if display and policy.allow('audio',cfg['audio'],'Host audio playback'): options+=['--audio']
-        if display and policy.allow('microphone',cfg['microphone'],'Default host microphone, for the entire VM session'): options+=['--microphone']
+        lazy_mic=v2 and display and cfg['microphone']!='0'
+        if lazy_mic or (not v2 and display and policy.allow('microphone',cfg['microphone'],'Default host microphone, for the entire VM session')): options+=['--microphone']
         if policy.allow('persist',cfg['persist'],'Private persistent application data'): options+=['--persist']
         if gpu: options+=['--gpu-flags',str(gpu)]
         if xwayland: options+=['--xwayland']
@@ -641,21 +713,79 @@ def launch(backend, argv, preview=False):
                 options+=['--mount-ro',f'{selected}:{dest}']
             mapped.append(exports[selected])
         create_guest_wrapper(root,command,env,cwd,gpu,opengl)
-        options+=['--mount-ro',f'{root}:{CONTROL}','--','/bin/sh',CONTROL+'/launch.sh',*mapped]
-        return supervise(options)
+        session=['/usr/local/bin/veykern-session', '1' if display else '0', cfg['guest_uid'],
+                 '1' if portal and cfg['xdg_portals']=='1' else '0',
+                 tree.guest(bundle) if bundle and cfg['cow']=='1' else '-', cfg['cow_mib'],
+                 CONTROL+'/launch.sh']
+        if not v2: session=['/bin/sh',CONTROL+'/launch.sh']
+        options+=['--mount-ro',f'{root}:{CONTROL}','--',*session,*mapped]
+        # Host-only metadata, never passed through the OCI --env list.
+        extra={}
+        if lazy_mic:
+            extra['VEYKERN_HOST_MIC_GATE']=json.dumps({'app':app,'path':str(path or args[0]),'stable':stable,
+                'fingerprint':fingerprint,'mode':cfg['microphone']})
+        if portal:
+            extra['VEYKERN_HOST_PORTAL_POLICY']=json.dumps({k:cfg[k] for k in ('files','notifications','open_uri')})
+        return supervise(options,extra)
 
-def supervise(argv):
-    child=subprocess.Popen(argv,env=host_env(),start_new_session=True)
-    previous={}
-    def relay(signum,frame):
-        try: os.killpg(child.pid,signum)
-        except ProcessLookupError: pass
-    for s in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP): previous[s]=signal.signal(s,relay)
-    try:
-        status=child.wait()
-        return status if status>=0 else 128-status
-    finally:
-        for s,handler in previous.items(): signal.signal(s,handler)
+def supervise(argv,extra=None):
+    import time
+    # For native graphical launches, ask the Rust owner of the actual CID file
+    # to stop its own VM before killing the process group. This allows its RAII
+    # cleanup to run, including pending permission dialogs and private sockets.
+    graphical='--display' in argv and argv[argv.index('--display')+1]=='wayland-vsock'
+    with tempfile.TemporaryDirectory(prefix='cancel-',dir=private_dir(home()/'.veykern-stage')) as directory:
+        marker=Path(directory)/'signal'
+        env={**host_env(),**(extra or {})}
+        if graphical: env['VEYKERN_HOST_STOP_FILE']=str(marker)
+        child=subprocess.Popen(argv,env=env,start_new_session=True)
+        previous={}; cancelled=None
+        def relay(signum,frame):
+            nonlocal cancelled
+            if graphical and cancelled is None:
+                cancelled=time.monotonic()
+                try:
+                    marker.write_text(str(signum))
+                    return
+                except OSError: pass
+            try: os.killpg(child.pid,signum)
+            except ProcessLookupError: pass
+        for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP): previous[sig]=signal.signal(sig,relay)
+        try:
+            while True:
+                try: status=child.wait(timeout=0.25); break
+                except subprocess.TimeoutExpired:
+                    if cancelled is not None and time.monotonic()-cancelled>15:
+                        # Startup or stop stalled; the exact child group is the fallback.
+                        try: os.killpg(child.pid,signal.SIGTERM)
+                        except ProcessLookupError: pass
+                        try: status=child.wait(timeout=3); break
+                        except subprocess.TimeoutExpired:
+                            try: os.killpg(child.pid,signal.SIGKILL)
+                            except ProcessLookupError: pass
+                            status=child.wait(); break
+            return status if status>=0 else 128-status
+        finally:
+            for sig,handler in previous.items(): signal.signal(sig,handler)
+
+
+def mic_gate():
+    """Run only on the host. A guest stream is never authorization by itself."""
+    global MIC_GATE_ACTIVE
+    MIC_GATE_ACTIVE=True
+    def stop(signum,frame): raise SystemExit(128+signum)
+    signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
+    data=json.loads(os.environ['VEYKERN_HOST_MIC_GATE'])
+    require(data['mode'] in ('1','ask'),'invalid microphone gate policy')
+    require(re.fullmatch(r'[0-9a-f]{64}',data['stable']) and re.fullmatch(r'[0-9a-f]{64}',data['fingerprint']), 'invalid microphone gate identity')
+    policy=Policy(data['app'],data['path'],data['stable'],data['fingerprint'])
+    if not policy.allow('microphone',data['mode'],'Default host microphone (current recording)'):
+        return 77
+    # A user may have stopped capture while the permission dialog was visible.
+    if gate_disconnected(): return 77
+    recorder=tool('pw-cat'); require(recorder,'pw-cat not installed')
+    os.execve(recorder,[recorder,'--record','--raw','--rate=48000','--channels=1','--format=s16','--latency=30ms','-'],host_env())
+
 
 def desktop_arg(value):
     require(not any(ord(c)<32 for c in value), 'invalid desktop argument')
@@ -696,6 +826,6 @@ def main(argv):
     return launch(backend,args,preview)
 
 if __name__=='__main__':
-    try: sys.exit(main(sys.argv[1:]))
+    try: sys.exit(mic_gate() if sys.argv[1:]==['--internal-mic-gate'] else main(sys.argv[1:]))
     except (LaunchError,OSError,ValueError,subprocess.SubprocessError,KeyError,EOFError) as error:
         print(f'veykern: {error}',file=sys.stderr); sys.exit(2)

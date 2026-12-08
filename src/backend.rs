@@ -178,7 +178,14 @@ pub fn launch(spec: &WorkloadSpec) -> Result<Plan, String> {
     args.push("--".into());
     args.push(spec.image.clone());
     if spec.wayland {
-        let bridge = if spec.services.playback || spec.services.microphone {
+        let bridge = if spec.wayland_vsock
+            && spec
+                .command
+                .first()
+                .is_some_and(|arg| arg == "/usr/local/bin/veykern-session")
+        {
+            r#"exec "$@""#
+        } else if spec.services.playback || spec.services.microphone {
             crate::desktop::GUEST_AUDIO
         } else if spec.wayland_vsock {
             crate::desktop::GUEST_VSOCK
