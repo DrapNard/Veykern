@@ -66,6 +66,16 @@ peer (`python3 scripts/test-wayland-guest.py`). The latter confirmed literal
 arguments including shell metacharacters, bidirectional binary data, stderr
 separation and exit status 42. The host Rust bridge and real VM remain untested.
 
+Current target validation (2026-12-09): `cargo build --release --locked` and
+the seven GPU summary parser tests passed. `scripts/smoke-linux.sh` passed with
+native and isolated guests, read-only host export enforcement and distinct boot
+IDs. Repeated direct Podman Venus fence and vkmark runs are summarized in
+[GPU tuning results](docs/results/cachyos-gpu-tuning-2026-12-09.md). The
+Veykern CLI `scripts/smoke-vulkan.sh` passed device enumeration when given the
+patched runtime through `VEYKERN_RUNTIME`; it now forwards that override to the
+CLI. Repeated vkmark runs through `veykern run` also passed. Local headless GPU
+validation is complete; desktop presentation and game workloads remain open.
+
 ## Desktop services development preview
 
 Source changes and offline test cases supplied. Rust compilation, real volume persistence in krun, positive/negative networking, audio, and Firefox require target validation. See `docs/SERVICES.md`.

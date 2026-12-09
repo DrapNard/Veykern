@@ -8,6 +8,8 @@ image=${VEYKERN_VULKAN_IMAGE:-localhost/veykern-vulkan:dev}
 # See docs/VULKAN.md. Override for a different verified renderer build.
 flags=${VEYKERN_GPU_FLAGS:-962}
 limit=${VEYKERN_GPU_TIMEOUT:-30}
+runtime_args=()
+[[ -z ${VEYKERN_RUNTIME:-} ]] || runtime_args+=(--runtime "$VEYKERN_RUNTIME")
 [[ "$limit" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "Invalid timeout in seconds" >&2; exit 2; }
 command -v timeout >/dev/null
 command -v "$cli" >/dev/null
@@ -37,7 +39,7 @@ cleanup() {
 trap cleanup EXIT
 printf 'Requesting experimental GPU flags: %s\n' "$flags" >&2
 if timeout -k 5s "${limit}s" "$cli" run --name "$name" --image "$image" --mode isolated \
-    --gpu-flags "$flags" --cpus 2 --ram-mib 4096 --ephemeral -- sh -ec '
+    --gpu-flags "$flags" --cpus 2 --ram-mib 4096 --ephemeral "${runtime_args[@]}" -- sh -ec '
         uname -r >&2
         ls -l /dev/dri >&2
         export LC_ALL=C

@@ -36,6 +36,14 @@ veykern permissions list
 veykern permissions reset ID
 ```
 
+For the measured experimental Venus tuning on one RTX 3060 host, copy
+`examples/runtime/profiles/gpu-latency.toml` to
+`~/.config/veykern/profiles/gpu-latency.toml`, then launch only the selected app
+with `VEYKERN_PROFILE=gpu-latency VN_PERF=no_timeline_sync veykern -- PROGRAM`.
+This profile pins 8 guest vCPUs and forwards `VN_PERF`; see the
+[measurement and caveats](results/cachyos-gpu-tuning-2026-12-09.md). Re-measure
+on other hardware before using it there.
+
 In another launcher, use `veykern -- PROGRAM ARG...`, e.g. `veykern -- %command%`
 in a launch-options field. `--` also allows executables whose names collide with
 Veykern management verbs. `env KEY=value ... PROGRAM` literal assignments are

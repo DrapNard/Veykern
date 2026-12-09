@@ -54,9 +54,15 @@ samples per mode, 10 untimed warm-ups, one repetition. For repeatability set
 `VEYKERN_REPEATS=3`; for faster fence-only runs set `VEYKERN_WSI_SWEEP=0`.
 `VEYKERN_SAMPLES`, `VEYKERN_REPORT_DIR`, `VEYKERN_BENCH_IMAGE`,
 `VEYKERN_BENCH_TIMEOUT`, `VEYKERN_NATIVE_ICD`, `VEYKERN_VENUS_ICD`, and
-`VEYKERN_GUEST_ICD` can override the corresponding settings. The probe requires
+`VEYKERN_GUEST_ICD` can override the corresponding settings. Use
+`VEYKERN_PERF_PROFILES` to select a space-separated candidate list and
+`VEYKERN_WSI_DURATION` to set each headless render scene from 1 to 60 seconds.
+`VEYKERN_GPU_FLAGS` selects a nonzero krun renderer flag set (default 962), and
+`VEYKERN_VM_CPUS` accepts `auto` or 1–16 vCPUs. Changing GPU flags can also
+change the renderer's process isolation; record that tradeoff with results.
+The probe requires
 exactly one selected physical hardware device and checks the expected Venus
-or non-Venus driver identity. Flags 962 and 4096 MiB are fixed for the VM arm.
+or non-Venus driver identity. VM memory remains fixed at 4096 MiB.
 
 ## Metrics and controlled comparisons
 
@@ -82,11 +88,20 @@ an isolated container per run, with best-effort cleanup of only the CID it
 created; abrupt launcher death can still leave a workload. Inspect Podman if
 interrupted.
 
-The VM fence sweep runs default settings and then `no_timeline_sync` and
-`no_async_queue_submit`, each in its own process. The optional WSI sweep runs
-vkmark clear and Phong at 1080p with default mailbox, `no_timeline_sync`,
-`no_async_present` and FIFO as separate runs. These flags can worsen performance
-or fail; the baseline is unchanged. No forced unsupported present mode.
+The VM fence sweep runs each `VN_PERF` profile in its own process. By default
+the profiles are `default`, `no_timeline_sync`, `no_async_queue_submit`,
+`no_async_present`, and FIFO present mode. `VEYKERN_PERF_PROFILES` accepts a
+space-separated list of those names or Mesa options such as `no_multi_ring`;
+comma-separated Mesa options can be combined in one profile. The optional WSI
+sweep runs vkmark clear and Phong at 1080p for every selected profile.
+`VEYKERN_WSI_DURATION` controls each scene from 1 to 60 seconds; use short
+durations only to check a candidate launches; they are too short for ranking.
+Repeat finalists with the default five seconds or longer. These flags can worsen
+performance, affect feature availability, or fail; they never change Veykern's
+runtime defaults. No unsupported present mode is forced.
+
+Current CachyOS / RTX 3060 measurements and an opt-in per-application profile
+are recorded in [the 2026-12-09 tuning results](results/cachyos-gpu-tuning-2026-12-09.md).
 
 ## Interpretation
 
@@ -110,5 +125,9 @@ assume that enabling Waypipe DMA-BUF support makes stdio across the VM zero-copy
 ## Validation
 
 Run `python3 scripts/test-gpu-latency-summary.py` for parser tests without GPU.
-The authoring environment lacks Vulkan development headers and a KVM test
-system; C compilation and hardware execution are maintainer validation gates.
+C compilation and GPU execution were run on CachyOS with an RTX 3060, KVM, and
+the patched crun runtime; actual game/Steam performance, desktop presentation
+and other GPUs remain separate validation gates. Direct Podman Venus rendering
+and Veykern CLI headless Vulkan rendering passed. The smoke script accepts
+`VEYKERN_RUNTIME` to select the patched runtime; see the tuning report for
+measured comparisons and remaining limits.

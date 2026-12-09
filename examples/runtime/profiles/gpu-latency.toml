@@ -1,0 +1,5 @@
+# Copy to ~/.config/veykern/profiles/gpu-latency.toml.
+# Tuned on one CachyOS / NVIDIA RTX 3060 host; retune before using elsewhere.
+[launch]
+cpu = 8
+forward_env = "VN_PERF"
