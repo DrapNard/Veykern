@@ -6,9 +6,9 @@ The following phases are capability gates, not release dates or promises.
 |---|---|---|---|
 | A | CLI and backend contracts | Unit tests, lint, deterministic plans | Local fmt, Clippy, Rust tests, release build and CI guest-mock tests passed |
 | B | Native and microVM workloads | Local rootless smoke tests, distinct guest boot | Native and isolated smoke passed; distinct guest boot IDs verified |
-| C | Host asset exports and limits | Read-only and network-negative tests, resource measurements | Read-only export enforcement passed; broader network and resource enforcement pending |
+| C | Host asset exports and limits | Read-only and network-negative tests, resource measurements | Read-only export and opt-in/negative HTTPS smoke passed; broader network and resource enforcement pending |
 | D | Vulkan acceleration | Render a real workload; identify GPU; compare frame times | Local gate complete: Veykern CLI enumerated RTX 3060 Venus and rendered vkmark; repeated latency/WSI comparisons and opt-in tuning documented. Desktop presentation, games and other GPUs remain open |
-| E | Desktop services | Wayland surface, audio output, permission/revocation tests | Manual SHM on KDE reported; alpha.4 CLI bridge implemented, test pending; audio/policy pending |
+| E | Desktop services | Wayland surface, audio output, permission/revocation tests | Persistence and opt-in/negative HTTPS smoke passed; real Wayland, audio and permission/revocation checks remain |
 | F | Generic application compatibility | X11/OpenGL, profiles, independent application lifecycle | Design only |
 | G | VR | Headset test, latency/frame pacing, failure recovery | Design only |
 | H | Trusted execution | Independent threat-model review, genuine evidence and relying-party support | Research only |

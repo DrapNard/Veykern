@@ -75,6 +75,9 @@ Veykern CLI `scripts/smoke-vulkan.sh` passed device enumeration when given the
 patched runtime through `VEYKERN_RUNTIME`; it now forwards that override to the
 CLI. Repeated vkmark runs through `veykern run` also passed. Local headless GPU
 validation is complete; desktop presentation and game workloads remain open.
+`scripts/smoke-desktop-services.sh` passed persistent data across guest boots,
+opt-in HTTPS and the no-network HTTPS negative check. Audio and GUI were not
+tested by that script.
 
 ## Desktop services development preview
 
